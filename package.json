@@ -1,0 +1,29 @@
+{
+  "name": "claude-face",
+  "version": "0.1.0",
+  "description": "Animated ASCII face for Claude Code — reacts to AI state in real-time",
+  "type": "module",
+  "bin": {
+    "claude-face": "./dist/bin/cli.js"
+  },
+  "scripts": {
+    "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || true",
+    "build": "tsc",
+    "dev": "tsx bin/cli.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "node-pty": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,110 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { StateServer, StateClient } from '../src/ipc.js';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as crypto from 'node:crypto';
+
+function tmpSocket(): string {
+  return path.join(os.tmpdir(), `claude-face-test-${crypto.randomUUID()}.sock`);
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe('IPC StateServer / StateClient', () => {
+  const servers: StateServer[] = [];
+  const clients: StateClient[] = [];
+
+  afterEach(() => {
+    for (const c of clients) c.close();
+    clients.length = 0;
+    for (const s of servers) s.close();
+    servers.length = 0;
+  });
+
+  it('server broadcasts state to a connected client', async () => {
+    const sock = tmpSocket();
+    const server = new StateServer(sock);
+    servers.push(server);
+
+    const received: string[] = [];
+    const client = new StateClient(sock, (state) => received.push(state));
+    clients.push(client);
+
+    // Wait for connection
+    await wait(100);
+
+    server.broadcast('thinking');
+    await wait(50);
+
+    expect(received).toContain('thinking');
+  });
+
+  it('multiple clients receive the same broadcast', async () => {
+    const sock = tmpSocket();
+    const server = new StateServer(sock);
+    servers.push(server);
+
+    const received1: string[] = [];
+    const received2: string[] = [];
+    const c1 = new StateClient(sock, (state) => received1.push(state));
+    const c2 = new StateClient(sock, (state) => received2.push(state));
+    clients.push(c1, c2);
+
+    await wait(100);
+
+    server.broadcast('talking');
+    await wait(50);
+
+    expect(received1).toContain('talking');
+    expect(received2).toContain('talking');
+  });
+
+  it('client reconnects after server restart', async () => {
+    const sock = tmpSocket();
+    let server = new StateServer(sock);
+
+    const received: string[] = [];
+    let disconnected = false;
+    const client = new StateClient(sock, (state) => received.push(state), {
+      onDisconnect() { disconnected = true; },
+    });
+    clients.push(client);
+
+    await wait(100);
+
+    server.broadcast('idle');
+    await wait(50);
+    expect(received).toContain('idle');
+
+    // Shut down the old server
+    server.close();
+    await wait(200);
+    expect(disconnected).toBe(true);
+
+    // Start a new server on the same path
+    server = new StateServer(sock);
+    servers.push(server);
+
+    // Wait for the client to reconnect (1s retry + buffer)
+    await wait(1500);
+
+    server.broadcast('happy');
+    await wait(50);
+
+    expect(received).toContain('happy');
+  });
+
+  it('clean shutdown does not throw', async () => {
+    const sock = tmpSocket();
+    const server = new StateServer(sock);
+
+    const client = new StateClient(sock, () => {});
+    await wait(100);
+
+    client.close();
+    server.close();
+    // No assertion needed — just verifying no uncaught exceptions
+  });
+});
