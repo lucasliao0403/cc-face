@@ -97,9 +97,13 @@ export class FaceRenderer {
     this.currentState = state;
     this.currentFrameIndex = 0;
 
-    const expression = this.face.expressions[state] as Expression | undefined;
+    let expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) {
-      return;
+      // Fall back to idle expression for states without custom art
+      expression = this.face.expressions['idle'] as Expression | undefined;
+      if (!expression) {
+        return;
+      }
     }
 
     if (expression.frames.length > 1) {

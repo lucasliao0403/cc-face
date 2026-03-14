@@ -1,5 +1,6 @@
 import { FaceState, StateEvent } from './types.js';
 import { stripAnsi } from './utils.js';
+import { realtimePatterns, settledPatterns, PatternEntry } from './patterns.js';
 
 // Local fallback in case the utils import is unavailable at runtime
 function stripAnsiFallback(s: string): string {
@@ -14,20 +15,24 @@ function strip(s: string): string {
   }
 }
 
-// ── Pattern constants ────────────────────────────────────────────────
-
-const BRAILLE_SPINNERS = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
-const TWEAKCC_PHASES = /[·✢✳✶✻✽]/;
-const THINKING_KEYWORDS = /Thinking|Reasoning/;
-
-const ERROR_PATTERNS = /Error:|ERR!|FATAL|error:/;
-
-const HAPPY_PATTERNS = /\b(Done|Complete|Success)\b/;
+// ── Timeout constants ────────────────────────────────────────────────
 
 const IDLE_TIMEOUT_MS = 500;
 const SLEEP_TIMEOUT_MS = 30_000;
 const BLINK_HOLD_MS = 150;
-const HAPPY_HOLD_MS = 2_000;
+
+// ── Helper: match against a pattern list (first match wins) ─────────
+
+function matchPatterns(text: string, entries: PatternEntry[]): PatternEntry | null {
+  for (const entry of entries) {
+    for (const re of entry.patterns) {
+      if (re.test(text)) {
+        return entry;
+      }
+    }
+  }
+  return null;
+}
 
 // ── State Machine ────────────────────────────────────────────────────
 
@@ -37,8 +42,11 @@ export class StateMachine {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private sleepTimer: ReturnType<typeof setTimeout> | null = null;
   private blinkTimer: ReturnType<typeof setTimeout> | null = null;
-  private happyTimer: ReturnType<typeof setTimeout> | null = null;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private onStateChange: (event: StateEvent) => void;
+
+  /** Accumulates recent output; checked when idle timer fires. */
+  private outputBuffer = '';
 
   constructor(onStateChange: (event: StateEvent) => void) {
     this.onStateChange = onStateChange;
@@ -53,6 +61,9 @@ export class StateMachine {
    *
    * Priority order when multiple patterns match:
    *   error > thinking > happy > talking > idle
+   *
+   * Settled patterns (warning, testing, working, waiting) are only
+   * checked when the idle timer fires, not during streaming.
    */
   feed(data: string): void {
     const clean = strip(data);
@@ -60,44 +71,31 @@ export class StateMachine {
     // Update output timestamp
     this.lastOutputTime = Date.now();
 
+    // Accumulate for settled-pattern checking
+    this.outputBuffer += clean + '\n';
+
     // ── Reset idle / sleep timers ──────────────────────────────────
     this.clearTimer('idleTimer');
     this.clearTimer('sleepTimer');
 
     this.idleTimer = setTimeout(() => {
-      this.transition('idle');
-
-      // Start the sleep timer once we go idle
-      this.sleepTimer = setTimeout(() => {
-        this.transition('sleeping');
-      }, SLEEP_TIMEOUT_MS - IDLE_TIMEOUT_MS);
+      this.onIdle();
     }, IDLE_TIMEOUT_MS);
 
-    // ── Pattern matching (priority order) ──────────────────────────
-    if (ERROR_PATTERNS.test(clean)) {
-      this.transition('error');
-      return;
-    }
+    // ── Realtime pattern matching (priority order) ─────────────────
+    const match = matchPatterns(clean, realtimePatterns);
+    if (match) {
+      // Clear any settled-state hold timer when new realtime match fires
+      this.clearTimer('holdTimer');
+      this.transition(match.state);
 
-    if (
-      BRAILLE_SPINNERS.test(clean) ||
-      TWEAKCC_PHASES.test(clean) ||
-      THINKING_KEYWORDS.test(clean)
-    ) {
-      this.transition('thinking');
-      return;
-    }
-
-    if (HAPPY_PATTERNS.test(clean)) {
-      this.transition('happy');
-
-      // After HAPPY_HOLD_MS, fall back to idle
-      this.clearTimer('happyTimer');
-      this.happyTimer = setTimeout(() => {
-        if (this.state === 'happy') {
-          this.transition('idle');
-        }
-      }, HAPPY_HOLD_MS);
+      if (match.holdMs) {
+        this.holdTimer = setTimeout(() => {
+          if (this.state === match.state) {
+            this.transition('idle');
+          }
+        }, match.holdMs);
+      }
       return;
     }
 
@@ -125,10 +123,43 @@ export class StateMachine {
     this.clearTimer('idleTimer');
     this.clearTimer('sleepTimer');
     this.clearTimer('blinkTimer');
-    this.clearTimer('happyTimer');
+    this.clearTimer('holdTimer');
   }
 
   // ── Private helpers ──────────────────────────────────────────────
+
+  /**
+   * Called when the idle timer fires (output has settled).
+   * Checks the accumulated buffer against settled patterns before
+   * falling back to idle.
+   */
+  private onIdle(): void {
+    const buffer = this.outputBuffer;
+    this.outputBuffer = '';
+
+    // Check settled patterns against accumulated buffer
+    const match = matchPatterns(buffer, settledPatterns);
+    if (match) {
+      this.transition(match.state);
+
+      if (match.holdMs) {
+        this.clearTimer('holdTimer');
+        this.holdTimer = setTimeout(() => {
+          if (this.state === match.state) {
+            this.transition('idle');
+          }
+        }, match.holdMs);
+      }
+      // If no holdMs (e.g. waiting), state stays until next feed()
+    } else {
+      this.transition('idle');
+    }
+
+    // Start the sleep timer
+    this.sleepTimer = setTimeout(() => {
+      this.transition('sleeping');
+    }, SLEEP_TIMEOUT_MS - IDLE_TIMEOUT_MS);
+  }
 
   private transition(next: FaceState): void {
     if (next === this.state) return;
@@ -166,7 +197,7 @@ export class StateMachine {
   }
 
   private clearTimer(
-    name: 'idleTimer' | 'sleepTimer' | 'blinkTimer' | 'happyTimer',
+    name: 'idleTimer' | 'sleepTimer' | 'blinkTimer' | 'holdTimer',
   ): void {
     if (this[name] !== null) {
       clearTimeout(this[name]!);

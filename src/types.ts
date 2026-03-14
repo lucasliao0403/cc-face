@@ -30,7 +30,7 @@ export interface FaceDefinition {
 
 // ── State Types ──────────────────────────────────────────────────────
 
-export type FaceState = 'idle' | 'blink' | 'talking' | 'thinking' | 'error' | 'happy' | 'sleeping';
+export type FaceState = 'idle' | 'blink' | 'talking' | 'thinking' | 'error' | 'happy' | 'sleeping' | 'warning' | 'working' | 'testing' | 'waiting';
 
 export interface StateEvent {
   prev: FaceState;
