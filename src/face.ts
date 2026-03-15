@@ -1,6 +1,16 @@
 import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig } from './types.js';
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
+import { appendFileSync } from 'fs';
+
+const LOG_FILE = '/tmp/cc-face-debug.log';
+const T0 = Date.now();
+function log(msg: string): void {
+  const now = Date.now();
+  const rel = ((now - T0) / 1000).toFixed(3);
+  const ts = new Date(now).toISOString();
+  appendFileSync(LOG_FILE, `[${ts}] [+${rel}s] ${msg}\n`);
+}
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -70,16 +80,22 @@ export function renderRow(
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
+const MIN_RENDER_INTERVAL_MS = 33; // ~30fps
+
 export class FaceRenderer {
   private face: FaceDefinition;
   private theme: ThemeColors;
   private currentState: FaceState = 'idle';
   private currentFrameIndex = 0;
   private animationTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastRenderTime = 0;
+  private deferredRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  private stdoutDraining = true;
 
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
     this.theme = theme;
+    process.stdout.on('drain', () => { this.stdoutDraining = true; });
   }
 
   /**
@@ -89,10 +105,15 @@ export class FaceRenderer {
    * Single-frame expressions render once with no timer.
    */
   setState(state: FaceState): void {
+    log(`setState(${state})`);
     // Clear any running animation
     if (this.animationTimer !== null) {
       clearTimeout(this.animationTimer);
       this.animationTimer = null;
+    }
+    if (this.deferredRenderTimer !== null) {
+      clearTimeout(this.deferredRenderTimer);
+      this.deferredRenderTimer = null;
     }
 
     this.currentState = state;
@@ -100,8 +121,11 @@ export class FaceRenderer {
 
     const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) {
+      log(`setState: no expression for "${state}"`);
       return;
     }
+
+    log(`setState: ${expression.frames.length} frames, loopDuration=${expression.config.loopDuration}, reverse=${expression.config.reverse}, gap=${expression.config.gap}`);
 
     if (expression.frames.length > 1) {
       this.render();
@@ -119,18 +143,23 @@ export class FaceRenderer {
     const frameCount = expression.frames.length;
     const frameDuration = config.loopDuration / frameCount;
 
+    log(`startCycle: frameCount=${frameCount}, frameDuration=${frameDuration.toFixed(1)}ms, reverse=${config.reverse}, gap=${config.gap}`);
+
     // Play frames forward: 0 → N-1
     this.playSequence(expression, 0, frameCount - 1, 1, frameDuration, () => {
+      log(`forward sequence done`);
       if (config.reverse) {
+        log(`starting reverse sequence: ${frameCount - 1} → 0`);
         // Play frames in reverse: N-1 → 0
         this.playSequence(expression, frameCount - 1, 0, -1, frameDuration, () => {
+          log(`reverse sequence done, gap=${config.gap}ms`);
           // Gap pause then restart cycle
           if (config.gap > 0) {
             this.animationTimer = setTimeout(() => {
               this.startCycle(expression);
             }, config.gap);
           } else {
-            this.startCycle(expression);
+            this.animationTimer = setTimeout(() => this.startCycle(expression), 0);
           }
         });
       } else {
@@ -140,7 +169,7 @@ export class FaceRenderer {
             this.startCycle(expression);
           }, config.gap);
         } else {
-          this.startCycle(expression);
+          this.animationTimer = setTimeout(() => this.startCycle(expression), 0);
         }
       }
     });
@@ -159,12 +188,15 @@ export class FaceRenderer {
     onDone: () => void,
   ): void {
     let current = start + step; // First frame was already rendered
+    log(`playSequence: start=${start}, end=${end}, step=${step}, frameDuration=${frameDuration.toFixed(1)}ms, first tick current=${current}`);
     const tick = (): void => {
       if ((step > 0 && current > end) || (step < 0 && current < end)) {
+        log(`playSequence done (current=${current} past end=${end})`);
         onDone();
         return;
       }
       this.currentFrameIndex = current;
+      log(`tick: frame=${current}, scheduling next in ${frameDuration.toFixed(1)}ms`);
       this.render();
       current += step;
       this.animationTimer = setTimeout(tick, frameDuration);
@@ -173,10 +205,43 @@ export class FaceRenderer {
   }
 
   /**
+   * Throttle wrapper: ensures renders happen at most ~30fps.
+   * Schedules a deferred render so the latest frame is never lost.
+   */
+  render(): void {
+    const now = Date.now();
+    const elapsed = now - this.lastRenderTime;
+
+    if (elapsed < MIN_RENDER_INTERVAL_MS) {
+      log(`render: THROTTLED (elapsed=${elapsed}ms < ${MIN_RENDER_INTERVAL_MS}ms), frame=${this.currentFrameIndex}, deferred=${this.deferredRenderTimer !== null ? 'already pending' : 'scheduling'}`);
+      // Too soon — schedule a deferred render if not already pending
+      if (this.deferredRenderTimer === null) {
+        this.deferredRenderTimer = setTimeout(() => {
+          this.deferredRenderTimer = null;
+          this.renderNow();
+        }, MIN_RENDER_INTERVAL_MS - elapsed);
+      }
+      return;
+    }
+
+    // Enough time has passed — render immediately
+    if (this.deferredRenderTimer !== null) {
+      clearTimeout(this.deferredRenderTimer);
+      this.deferredRenderTimer = null;
+    }
+    this.renderNow();
+  }
+
+  /**
    * Render the current frame to the terminal, centered both
    * horizontally and vertically. Owns the entire terminal.
    */
-  render(): void {
+  private renderNow(): void {
+    if (!this.stdoutDraining) {
+      log(`renderNow: SKIPPED (stdout not draining), frame=${this.currentFrameIndex}`);
+      return;
+    }
+
     const expression = this.face.expressions[this.currentState] as
       | Expression
       | undefined;
@@ -218,7 +283,9 @@ export class FaceRenderer {
     out += `\x1b[${statusRow};1H`;
     out += ' '.repeat(statusPad) + '\x1b[2m' + statusText + '\x1b[0m';
 
-    process.stdout.write(out);
+    this.stdoutDraining = process.stdout.write(out);
+    this.lastRenderTime = Date.now();
+    log(`renderNow: WROTE frame=${this.currentFrameIndex}, draining=${this.stdoutDraining}, outLen=${out.length}`);
   }
 
   /**
@@ -243,6 +310,10 @@ export class FaceRenderer {
     if (this.animationTimer !== null) {
       clearTimeout(this.animationTimer);
       this.animationTimer = null;
+    }
+    if (this.deferredRenderTimer !== null) {
+      clearTimeout(this.deferredRenderTimer);
+      this.deferredRenderTimer = null;
     }
   }
 }
