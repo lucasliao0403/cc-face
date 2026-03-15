@@ -54,11 +54,11 @@ describe('IPC StateServer / StateClient', () => {
 
     await wait(100);
 
-    server.broadcast('talking');
+    server.broadcast('typing');
     await wait(50);
 
-    expect(received1).toContain('talking');
-    expect(received2).toContain('talking');
+    expect(received1).toContain('typing');
+    expect(received2).toContain('typing');
   });
 
   it('client reconnects after server restart', async () => {
@@ -90,10 +90,10 @@ describe('IPC StateServer / StateClient', () => {
     // Wait for the client to reconnect (1s retry + buffer)
     await wait(1500);
 
-    server.broadcast('happy');
+    server.broadcast('thinking');
     await wait(50);
 
-    expect(received).toContain('happy');
+    expect(received).toContain('thinking');
   });
 
   it('clean shutdown does not throw', async () => {

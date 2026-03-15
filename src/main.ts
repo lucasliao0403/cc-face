@@ -8,15 +8,7 @@ import { StateServer, StateClient, getSocketPath } from './ipc.js';
 
 // ── Required expression keys ────────────────────────────────────────
 
-const REQUIRED_EXPRESSIONS: FaceState[] = [
-  'idle',
-  'blink',
-  'talking',
-  'thinking',
-  'error',
-  'happy',
-  'sleeping',
-];
+const REQUIRED_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking'];
 
 // ── Face validation ─────────────────────────────────────────────────
 
@@ -51,6 +43,29 @@ function validateFace(face: FaceDefinition): void {
     if (!expr.frames || !Array.isArray(expr.frames) || expr.frames.length === 0) {
       throw new Error(
         `Expression "${key}" must have a non-empty "frames" array.`,
+      );
+    }
+
+    // Validate animation config
+    const config = expr.config;
+    if (!config || typeof config !== 'object') {
+      throw new Error(
+        `Expression "${key}" must have a "config" object.`,
+      );
+    }
+    if (typeof config.loopDuration !== 'number' || config.loopDuration <= 0) {
+      throw new Error(
+        `Expression "${key}": config.loopDuration must be a positive number.`,
+      );
+    }
+    if (typeof config.gap !== 'number' || config.gap < 0) {
+      throw new Error(
+        `Expression "${key}": config.gap must be a non-negative number.`,
+      );
+    }
+    if (typeof config.reverse !== 'boolean') {
+      throw new Error(
+        `Expression "${key}": config.reverse must be a boolean.`,
       );
     }
 
@@ -150,7 +165,6 @@ export async function run(options: CliOptions): Promise<void> {
   const stateMachine = new StateMachine((event) => {
     server.broadcast(event.next);
   });
-  stateMachine.startBlinkLoop();
 
   // Wire PTY data → stdout + state machine
   pty.onData((data) => {
@@ -205,36 +219,14 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
   const renderer = new FaceRenderer(face, theme);
   const socketPath = getSocketPath();
 
-  // Local blink timer
-  let blinkTimer: ReturnType<typeof setTimeout> | null = null;
-  let currentState: FaceState = 'idle';
-
-  function scheduleNextBlink(): void {
-    const delay = 2_000 + Math.random() * 4_000;
-    blinkTimer = setTimeout(() => {
-      if (currentState === 'idle') {
-        renderer.setState('blink');
-        setTimeout(() => {
-          if (currentState === 'idle') {
-            renderer.setState('idle');
-          }
-        }, 150);
-      }
-      scheduleNextBlink();
-    }, delay);
-  }
-
   renderer.setState('idle');
   renderer.showMessage('Waiting for claude-face...');
-  scheduleNextBlink();
 
   // Connect to wrapper's IPC server
   const client = new StateClient(socketPath, (state) => {
-    currentState = state;
-    renderer.setState(state);
+    renderer.setState(state as FaceState);
   }, {
     onDisconnect() {
-      currentState = 'idle';
       renderer.showMessage('Disconnected. Waiting for claude-face...');
     },
     onConnect() {
@@ -249,10 +241,6 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
 
   // Cleanup
   const cleanup = (): void => {
-    if (blinkTimer !== null) {
-      clearTimeout(blinkTimer);
-      blinkTimer = null;
-    }
     renderer.destroy();
     client.close();
     // Show cursor on exit

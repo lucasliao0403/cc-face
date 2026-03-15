@@ -1,4 +1,4 @@
-import { FaceDefinition, FaceState, Frame, ColorSpan, Expression } from './types.js';
+import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig } from './types.js';
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
 
@@ -75,7 +75,7 @@ export class FaceRenderer {
   private theme: ThemeColors;
   private currentState: FaceState = 'idle';
   private currentFrameIndex = 0;
-  private animationTimer: ReturnType<typeof setInterval> | null = null;
+  private animationTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
@@ -84,39 +84,92 @@ export class FaceRenderer {
 
   /**
    * Set the current face state.
-   * Starts an animation interval if the expression has multiple frames;
-   * otherwise renders a single frame immediately.
+   * Starts a timeout-based animation cycle with phases:
+   *   Forward → Reverse (if config.reverse) → Gap → repeat
+   * Single-frame expressions render once with no timer.
    */
   setState(state: FaceState): void {
     // Clear any running animation
     if (this.animationTimer !== null) {
-      clearInterval(this.animationTimer);
+      clearTimeout(this.animationTimer);
       this.animationTimer = null;
     }
 
     this.currentState = state;
     this.currentFrameIndex = 0;
 
-    let expression = this.face.expressions[state] as Expression | undefined;
+    const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) {
-      // Fall back to idle expression for states without custom art
-      expression = this.face.expressions['idle'] as Expression | undefined;
-      if (!expression) {
-        return;
-      }
+      return;
     }
 
     if (expression.frames.length > 1) {
-      const duration = expression.frameDuration ?? 300;
       this.render();
-      this.animationTimer = setInterval(() => {
-        this.currentFrameIndex =
-          (this.currentFrameIndex + 1) % expression.frames.length;
-        this.render();
-      }, duration);
+      this.startCycle(expression);
     } else {
       this.render();
     }
+  }
+
+  /**
+   * Start a full animation cycle: forward → reverse → gap → repeat
+   */
+  private startCycle(expression: Expression): void {
+    const config = expression.config;
+    const frameCount = expression.frames.length;
+    const frameDuration = config.loopDuration / frameCount;
+
+    // Play frames forward: 0 → N-1
+    this.playSequence(expression, 0, frameCount - 1, 1, frameDuration, () => {
+      if (config.reverse) {
+        // Play frames in reverse: N-1 → 0
+        this.playSequence(expression, frameCount - 1, 0, -1, frameDuration, () => {
+          // Gap pause then restart cycle
+          if (config.gap > 0) {
+            this.animationTimer = setTimeout(() => {
+              this.startCycle(expression);
+            }, config.gap);
+          } else {
+            this.startCycle(expression);
+          }
+        });
+      } else {
+        // No reverse — gap then restart
+        if (config.gap > 0) {
+          this.animationTimer = setTimeout(() => {
+            this.startCycle(expression);
+          }, config.gap);
+        } else {
+          this.startCycle(expression);
+        }
+      }
+    });
+  }
+
+  /**
+   * Play frames from `start` to `end` (inclusive) stepping by `step`,
+   * waiting `frameDuration` ms between each frame. Calls `onDone` when complete.
+   */
+  private playSequence(
+    expression: Expression,
+    start: number,
+    end: number,
+    step: number,
+    frameDuration: number,
+    onDone: () => void,
+  ): void {
+    let current = start + step; // First frame was already rendered
+    const tick = (): void => {
+      if ((step > 0 && current > end) || (step < 0 && current < end)) {
+        onDone();
+        return;
+      }
+      this.currentFrameIndex = current;
+      this.render();
+      current += step;
+      this.animationTimer = setTimeout(tick, frameDuration);
+    };
+    this.animationTimer = setTimeout(tick, frameDuration);
   }
 
   /**
@@ -188,7 +241,7 @@ export class FaceRenderer {
    */
   destroy(): void {
     if (this.animationTimer !== null) {
-      clearInterval(this.animationTimer);
+      clearTimeout(this.animationTimer);
       this.animationTimer = null;
     }
   }

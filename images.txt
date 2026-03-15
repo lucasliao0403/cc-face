@@ -1,0 +1,12 @@
+FREEZEFRAMES:
+
+idle:
+- neutral 
+- bored sideeye
+
+
+
+running (alternate between these two with a jump cut):
+- thinking, eyes looking up to the top right, deep in thought
+- working, tongue slightly poking out
+

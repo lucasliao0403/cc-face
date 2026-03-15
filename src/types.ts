@@ -14,10 +14,16 @@ export interface Frame {
   colors?: ColorSpan[];   // optional color annotations
 }
 
+export interface AnimationConfig {
+  loopDuration: number;   // ms to play all frames forward
+  reverse: boolean;       // play frames backwards after forward
+  gap: number;            // ms pause between cycles
+}
+
 export interface Expression {
   name: string;
   frames: Frame[];        // multi-frame for animation
-  frameDuration?: number; // ms between frames (default 300)
+  config: AnimationConfig;
 }
 
 export interface FaceDefinition {
@@ -25,12 +31,12 @@ export interface FaceDefinition {
   width: number;
   height: number;
   expressions: Record<string, Expression>;
-  // Required keys: idle, blink, talking, thinking, error, happy, sleeping
+  // Required keys: idle, typing, thinking
 }
 
 // ── State Types ──────────────────────────────────────────────────────
 
-export type FaceState = 'idle' | 'blink' | 'talking' | 'thinking' | 'error' | 'happy' | 'sleeping' | 'warning' | 'working' | 'testing' | 'waiting';
+export type FaceState = 'idle' | 'typing' | 'thinking';
 
 export interface StateEvent {
   prev: FaceState;

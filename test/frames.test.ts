@@ -1,15 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { defaultFace } from '../src/frames.js';
 
-const REQUIRED_EXPRESSIONS = [
-  'idle',
-  'blink',
-  'talking',
-  'thinking',
-  'error',
-  'happy',
-  'sleeping',
-];
+const REQUIRED_EXPRESSIONS = ['idle', 'typing', 'thinking'];
 
 describe('defaultFace', () => {
   it('has all required expressions', () => {
@@ -68,21 +60,31 @@ describe('defaultFace', () => {
     }
   });
 
-  it('blink has 2 frames', () => {
-    expect(defaultFace.expressions.blink.frames.length).toBe(2);
+  it('idle has at least 1 frame', () => {
+    expect(defaultFace.expressions.idle.frames.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('talking has 2 frames', () => {
-    expect(defaultFace.expressions.talking.frames.length).toBe(2);
-  });
-
-  it('idle has 1 frame', () => {
-    expect(defaultFace.expressions.idle.frames.length).toBe(1);
-  });
-
-  it('face name and dimensions are set', () => {
+  it('dimensions are positive', () => {
     expect(defaultFace.name).toBe('default');
-    expect(defaultFace.width).toBe(20);
-    expect(defaultFace.height).toBe(7);
+    expect(defaultFace.width).toBeGreaterThan(0);
+    expect(defaultFace.height).toBeGreaterThan(0);
+  });
+
+  it('every expression has at least 1 frame', () => {
+    for (const [name, expression] of Object.entries(defaultFace.expressions)) {
+      expect(
+        expression.frames.length,
+        `${name} has no frames`,
+      ).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('every expression has a valid config', () => {
+    for (const [name, expression] of Object.entries(defaultFace.expressions)) {
+      expect(expression.config, `${name} missing config`).toBeDefined();
+      expect(expression.config.loopDuration, `${name} loopDuration`).toBeGreaterThan(0);
+      expect(expression.config.gap, `${name} gap`).toBeGreaterThanOrEqual(0);
+      expect(typeof expression.config.reverse, `${name} reverse`).toBe('boolean');
+    }
   });
 });
