@@ -8,7 +8,7 @@ const theme: ThemeColors = getTheme('dark');
 describe('renderRow', () => {
   it('returns plain string with no spans', () => {
     const art = 'Hello World';
-    const result = renderRow(art, [], 0, theme);
+    const result = renderRow(art, [], theme);
     expect(result).toBe(art);
   });
 
@@ -18,7 +18,7 @@ describe('renderRow', () => {
       { row: 0, col: 0, len: 5, role: 'eye' },
     ];
 
-    const result = renderRow(art, spans, 0, theme);
+    const result = renderRow(art, spans, theme);
 
     // Should contain the eye color code before "Hello"
     expect(result).toContain(theme.eye);
@@ -36,7 +36,7 @@ describe('renderRow', () => {
       { row: 0, col: 6, len: 5, role: 'mouth' },
     ];
 
-    const result = renderRow(art, spans, 0, theme);
+    const result = renderRow(art, spans, theme);
 
     expect(result).toContain(theme.eye);
     expect(result).toContain(theme.mouth);
@@ -55,7 +55,7 @@ describe('renderRow', () => {
       { row: 0, col: 3, len: 2, role: 'highlight' },
     ];
 
-    const result = renderRow(art, spans, 0, theme);
+    const result = renderRow(art, spans, theme);
 
     expect(result).toContain(theme.highlight);
     expect(result).toContain(theme.reset);
@@ -64,28 +64,27 @@ describe('renderRow', () => {
     expect(stripped).toBe('ABCDE');
   });
 
-  it('only applies spans matching the given row index', () => {
+  it('only applies spans it is given', () => {
     const art = 'Hello World';
-    const spans: ColorSpan[] = [
+
+    // Render with eye spans only
+    const eyeSpans: ColorSpan[] = [
       { row: 0, col: 0, len: 5, role: 'eye' },
-      { row: 1, col: 0, len: 5, role: 'mouth' },
-      { row: 2, col: 6, len: 5, role: 'outline' },
     ];
-
-    // Render row 0 — only the eye span should apply
-    const result = renderRow(art, spans, 0, theme);
-
+    const result = renderRow(art, eyeSpans, theme);
     expect(result).toContain(theme.eye);
     expect(result).not.toContain(theme.mouth);
-    expect(result).not.toContain(theme.outline);
 
-    // Render row 1 — only the mouth span should apply
-    const result1 = renderRow(art, spans, 1, theme);
+    // Render with mouth spans only
+    const mouthSpans: ColorSpan[] = [
+      { row: 1, col: 0, len: 5, role: 'mouth' },
+    ];
+    const result1 = renderRow(art, mouthSpans, theme);
     expect(result1).toContain(theme.mouth);
     expect(result1).not.toContain(theme.eye);
 
-    // Render row 3 — no spans, should be plain
-    const result3 = renderRow(art, spans, 3, theme);
+    // Render with no spans — should be plain
+    const result3 = renderRow(art, [], theme);
     expect(result3).toBe(art);
   });
 });

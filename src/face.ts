@@ -1,37 +1,18 @@
 import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig } from './types.js';
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
-import { appendFileSync } from 'fs';
-
-const LOG_FILE = '/tmp/cc-face-debug.log';
-const T0 = Date.now();
-function log(msg: string): void {
-  const now = Date.now();
-  const rel = ((now - T0) / 1000).toFixed(3);
-  const ts = new Date(now).toISOString();
-  appendFileSync(LOG_FILE, `[${ts}] [+${rel}s] ${msg}\n`);
-}
 
 // ── Helper ──────────────────────────────────────────────────────────
 
 /**
  * Render a single art row with ANSI color spans applied.
- *
- * Walks char-by-char through the row string. When a character falls
- * inside a ColorSpan region the appropriate ANSI code is emitted;
- * when it leaves the region, a reset code is emitted.
+ * Accepts pre-sorted spans for this specific row only.
  */
 export function renderRow(
   art: string,
-  spans: ColorSpan[],
-  row: number,
+  rowSpans: ColorSpan[],
   theme: ThemeColors,
 ): string {
-  // Filter to spans for this row and sort by col ascending
-  const rowSpans = spans
-    .filter((s) => s.row === row)
-    .sort((a, b) => a.col - b.col);
-
   if (rowSpans.length === 0) {
     return art;
   }
@@ -59,10 +40,8 @@ export function renderRow(
         inSpan = true;
         break;
       } else if (col < next.col) {
-        // Haven't reached this span yet
         break;
       } else {
-        // Already past this span (col >= next.col + next.len), skip it
         spanIdx++;
       }
     }
@@ -78,6 +57,32 @@ export function renderRow(
   return result;
 }
 
+// ── Span cache ──────────────────────────────────────────────────────
+
+const spanCacheKey = Symbol('spansByRow');
+
+function getSpansByRow(frame: Frame): Map<number, ColorSpan[]> {
+  const cached = (frame as any)[spanCacheKey];
+  if (cached) return cached;
+
+  const map = new Map<number, ColorSpan[]>();
+  for (const span of frame.colors ?? []) {
+    let arr = map.get(span.row);
+    if (!arr) {
+      arr = [];
+      map.set(span.row, arr);
+    }
+    arr.push(span);
+  }
+  for (const arr of map.values()) {
+    arr.sort((a, b) => a.col - b.col);
+  }
+  (frame as any)[spanCacheKey] = map;
+  return map;
+}
+
+const EMPTY_SPANS: ColorSpan[] = [];
+
 // ── FaceRenderer ────────────────────────────────────────────────────
 
 const MIN_RENDER_INTERVAL_MS = 33; // ~30fps
@@ -91,11 +96,16 @@ export class FaceRenderer {
   private lastRenderTime = 0;
   private deferredRenderTimer: ReturnType<typeof setTimeout> | null = null;
   private stdoutDraining = true;
+  private needsFullClear = true;
+  private lastRenderedState: FaceState | null = null;
+  private lastRenderedFrame = -1;
 
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
     this.theme = theme;
-    process.stdout.on('drain', () => { this.stdoutDraining = true; });
+    process.stdout.on('drain', () => {
+      this.stdoutDraining = true;
+    });
   }
 
   /**
@@ -105,7 +115,6 @@ export class FaceRenderer {
    * Single-frame expressions render once with no timer.
    */
   setState(state: FaceState): void {
-    log(`setState(${state})`);
     // Clear any running animation
     if (this.animationTimer !== null) {
       clearTimeout(this.animationTimer);
@@ -118,14 +127,10 @@ export class FaceRenderer {
 
     this.currentState = state;
     this.currentFrameIndex = 0;
+    this.needsFullClear = true;
 
     const expression = this.face.expressions[state] as Expression | undefined;
-    if (!expression) {
-      log(`setState: no expression for "${state}"`);
-      return;
-    }
-
-    log(`setState: ${expression.frames.length} frames, loopDuration=${expression.config.loopDuration}, reverse=${expression.config.reverse}, gap=${expression.config.gap}`);
+    if (!expression) return;
 
     if (expression.frames.length > 1) {
       this.render();
@@ -143,21 +148,14 @@ export class FaceRenderer {
     const frameCount = expression.frames.length;
     const frameDuration = config.loopDuration / frameCount;
 
-    log(`startCycle: frameCount=${frameCount}, frameDuration=${frameDuration.toFixed(1)}ms, reverse=${config.reverse}, gap=${config.gap}`);
-
     // Play frames forward: 0 → N-1
     this.playSequence(expression, 0, frameCount - 1, 1, frameDuration, () => {
-      log(`forward sequence done`);
       if (config.reverse) {
-        log(`starting reverse sequence: ${frameCount - 1} → 0`);
         // Play frames in reverse: N-1 → 0
         this.playSequence(expression, frameCount - 1, 0, -1, frameDuration, () => {
-          log(`reverse sequence done, gap=${config.gap}ms`);
           // Gap pause then restart cycle
           if (config.gap > 0) {
-            this.animationTimer = setTimeout(() => {
-              this.startCycle(expression);
-            }, config.gap);
+            this.animationTimer = setTimeout(() => this.startCycle(expression), config.gap);
           } else {
             this.animationTimer = setTimeout(() => this.startCycle(expression), 0);
           }
@@ -165,9 +163,7 @@ export class FaceRenderer {
       } else {
         // No reverse — gap then restart
         if (config.gap > 0) {
-          this.animationTimer = setTimeout(() => {
-            this.startCycle(expression);
-          }, config.gap);
+          this.animationTimer = setTimeout(() => this.startCycle(expression), config.gap);
         } else {
           this.animationTimer = setTimeout(() => this.startCycle(expression), 0);
         }
@@ -188,15 +184,12 @@ export class FaceRenderer {
     onDone: () => void,
   ): void {
     let current = start + step; // First frame was already rendered
-    log(`playSequence: start=${start}, end=${end}, step=${step}, frameDuration=${frameDuration.toFixed(1)}ms, first tick current=${current}`);
     const tick = (): void => {
       if ((step > 0 && current > end) || (step < 0 && current < end)) {
-        log(`playSequence done (current=${current} past end=${end})`);
         onDone();
         return;
       }
       this.currentFrameIndex = current;
-      log(`tick: frame=${current}, scheduling next in ${frameDuration.toFixed(1)}ms`);
       this.render();
       current += step;
       this.animationTimer = setTimeout(tick, frameDuration);
@@ -213,7 +206,6 @@ export class FaceRenderer {
     const elapsed = now - this.lastRenderTime;
 
     if (elapsed < MIN_RENDER_INTERVAL_MS) {
-      log(`render: THROTTLED (elapsed=${elapsed}ms < ${MIN_RENDER_INTERVAL_MS}ms), frame=${this.currentFrameIndex}, deferred=${this.deferredRenderTimer !== null ? 'already pending' : 'scheduling'}`);
       // Too soon — schedule a deferred render if not already pending
       if (this.deferredRenderTimer === null) {
         this.deferredRenderTimer = setTimeout(() => {
@@ -237,55 +229,66 @@ export class FaceRenderer {
    * horizontally and vertically. Owns the entire terminal.
    */
   private renderNow(): void {
-    if (!this.stdoutDraining) {
-      log(`renderNow: SKIPPED (stdout not draining), frame=${this.currentFrameIndex}`);
+    if (!this.stdoutDraining) return;
+
+    // Skip if same frame already rendered
+    if (
+      this.lastRenderedState === this.currentState &&
+      this.lastRenderedFrame === this.currentFrameIndex &&
+      !this.needsFullClear
+    ) {
       return;
     }
 
     const expression = this.face.expressions[this.currentState] as
       | Expression
       | undefined;
-    if (!expression) {
-      return;
-    }
+    if (!expression) return;
 
     const frame: Frame = expression.frames[this.currentFrameIndex];
-    if (!frame) {
-      return;
-    }
+    if (!frame) return;
 
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
     const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
     const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
     const pad = ' '.repeat(hOffset);
+    // Trailing spaces to overwrite stale content without screen clear
+    const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - this.face.width));
 
-    const allSpans = frame.colors ?? [];
+    const spansByRow = getSpansByRow(frame);
 
-    let out = '';
+    const parts: string[] = [];
     // Hide cursor
-    out += '\x1b[?25l';
-    // Clear screen
-    out += '\x1b[2J';
+    parts.push('\x1b[?25l');
+    // Only full-clear on state change or first render
+    if (this.needsFullClear) {
+      parts.push('\x1b[2J');
+      this.needsFullClear = false;
+    }
 
     for (let r = 0; r < frame.art.length; r++) {
       // Move cursor to vertically centered row (1-indexed)
-      out += `\x1b[${vOffset + r + 1};1H`;
+      parts.push(`\x1b[${vOffset + r + 1};1H`);
       // Build colored row
-      const colored = renderRow(frame.art[r], allSpans, r, this.theme);
-      out += pad + colored;
+      const rowSpans = spansByRow.get(r) ?? EMPTY_SPANS;
+      const colored = renderRow(frame.art[r], rowSpans, this.theme);
+      parts.push(pad, colored, trailingPad);
     }
 
     // Status text below the face (dimmed)
     const statusRow = vOffset + frame.art.length + 1;
     const statusText = this.currentState;
     const statusPad = Math.max(0, Math.floor((cols - statusText.length) / 2));
-    out += `\x1b[${statusRow};1H`;
-    out += ' '.repeat(statusPad) + '\x1b[2m' + statusText + '\x1b[0m';
+    const statusTrail = ' '.repeat(Math.max(0, cols - statusPad - statusText.length));
+    parts.push(`\x1b[${statusRow};1H`);
+    parts.push(' '.repeat(statusPad), '\x1b[2m', statusText, '\x1b[0m', statusTrail);
 
+    const out = parts.join('');
     this.stdoutDraining = process.stdout.write(out);
     this.lastRenderTime = Date.now();
-    log(`renderNow: WROTE frame=${this.currentFrameIndex}, draining=${this.stdoutDraining}, outLen=${out.length}`);
+    this.lastRenderedState = this.currentState;
+    this.lastRenderedFrame = this.currentFrameIndex;
   }
 
   /**

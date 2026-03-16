@@ -166,6 +166,11 @@ export async function run(options: CliOptions): Promise<void> {
     server.broadcast(event.next);
   });
 
+  // Track human typing to suppress PTY echo from triggering 'typing' state
+  let lastStdinTime = 0;
+  const HUMAN_TYPING_WINDOW_MS = 300;
+  stateMachine.setHumanTypingCheck(() => Date.now() - lastStdinTime < HUMAN_TYPING_WINDOW_MS);
+
   // Wire PTY data → stdout + state machine
   pty.onData((data) => {
     process.stdout.write(data);
@@ -175,7 +180,10 @@ export async function run(options: CliOptions): Promise<void> {
   // Wire stdin → PTY
   process.stdin.setRawMode(true);
   process.stdin.resume();
-  process.stdin.on('data', (data) => pty.write(data.toString()));
+  process.stdin.on('data', (data) => {
+    lastStdinTime = Date.now();
+    pty.write(data.toString());
+  });
 
   // Handle SIGWINCH (terminal resize)
   process.on('SIGWINCH', () => {

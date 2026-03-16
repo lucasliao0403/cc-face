@@ -38,9 +38,18 @@ export class StateMachine {
   private state: FaceState = 'idle';
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private onStateChange: (event: StateEvent) => void;
+  private isHumanTyping: () => boolean = () => false;
 
   constructor(onStateChange: (event: StateEvent) => void) {
     this.onStateChange = onStateChange;
+  }
+
+  /**
+   * Set a callback that returns true when the human is actively typing.
+   * When true, PTY echo data won't trigger the 'typing' state.
+   */
+  setHumanTypingCheck(check: () => boolean): void {
+    this.isHumanTyping = check;
   }
 
   getState(): FaceState {
@@ -70,11 +79,13 @@ export class StateMachine {
       return;
     }
 
-    // "typing" — any non-trivial printable text
-    const printable = clean.replace(/[\x00-\x1f\x7f]/g, '').trim();
-    if (printable.length > 2) {
-      this.transition('typing');
-      return;
+    // "typing" — any non-trivial printable text (but not human typing echo)
+    if (!this.isHumanTyping()) {
+      const printable = clean.replace(/[\x00-\x1f\x7f]/g, '').trim();
+      if (printable.length > 2) {
+        this.transition('typing');
+        return;
+      }
     }
   }
 
