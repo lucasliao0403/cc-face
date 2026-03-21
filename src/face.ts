@@ -92,10 +92,7 @@ const DIM_OFF = '\x1b[0m';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
-// 12fps is plenty for ASCII art — human eyes can't distinguish individual
-// ASCII frames above ~15fps. This keeps throughput under ~85KB/sec even
-// for large (54-row) faces, vs ~210KB/sec at 30fps.
-const MIN_RENDER_INTERVAL_MS = 83; // ~12fps cap
+const MIN_RENDER_INTERVAL_MS = 33; // ~30fps cap
 
 export class FaceRenderer {
   private face: FaceDefinition;
