@@ -51,6 +51,9 @@ describe('StateMachine', () => {
   it('calls onStateChange callback with correct StateEvent', () => {
     sm.feed('Hello world');
 
+    // Callback is debounced — advance past the debounce window
+    vi.advanceTimersByTime(150);
+
     expect(onChange).toHaveBeenCalledTimes(1);
     const event = onChange.mock.calls[0][0];
     expect(event.prev).toBe('idle');
@@ -62,6 +65,8 @@ describe('StateMachine', () => {
     sm.feed('Hello world');
     expect(sm.getState()).toBe('typing');
 
+    // Flush debounce so the typing callback fires
+    vi.advanceTimersByTime(150);
     onChange.mockClear();
     sm.destroy();
 

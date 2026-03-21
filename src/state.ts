@@ -18,6 +18,7 @@ function strip(s: string): string {
 // ── Timeout constants ────────────────────────────────────────────────
 
 const IDLE_TIMEOUT_MS = 500;
+const DEBOUNCE_MS = 100;
 
 // ── Helper: match against a pattern list (first match wins) ─────────
 
@@ -36,7 +37,9 @@ function matchPatterns(text: string, entries: PatternEntry[]): PatternEntry | nu
 
 export class StateMachine {
   private state: FaceState = 'idle';
+  private pendingState: FaceState | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private onStateChange: (event: StateEvent) => void;
   private isHumanTyping: () => boolean = () => false;
 
@@ -93,6 +96,7 @@ export class StateMachine {
 
   destroy(): void {
     this.clearTimer('idleTimer');
+    this.clearTimer('debounceTimer');
   }
 
   // ── Private helpers ──────────────────────────────────────────────
@@ -110,14 +114,16 @@ export class StateMachine {
     const prev = this.state;
     this.state = next;
 
-    this.onStateChange({
-      prev,
-      next,
-      timestamp: Date.now(),
-    });
+    // Debounce the callback — only fire after state is stable for DEBOUNCE_MS.
+    // Internal state updates immediately so getState() is always current.
+    this.clearTimer('debounceTimer');
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null;
+      this.onStateChange({ prev, next: this.state, timestamp: Date.now() });
+    }, DEBOUNCE_MS);
   }
 
-  private clearTimer(name: 'idleTimer'): void {
+  private clearTimer(name: 'idleTimer' | 'debounceTimer'): void {
     if (this[name] !== null) {
       clearTimeout(this[name]!);
       this[name] = null;

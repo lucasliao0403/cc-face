@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run:*)",
+      "Bash(npm test:*)",
+      "Bash(git stash:*)",
+      "Bash(npx vitest:*)"
+    ]
+  }
+}

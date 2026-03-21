@@ -96,7 +96,7 @@ export class FaceRenderer {
   private lastRenderTime = 0;
   private deferredRenderTimer: ReturnType<typeof setTimeout> | null = null;
   private stdoutDraining = true;
-  private needsFullClear = true;
+  private hasRenderedOnce = false;
   private lastRenderedState: FaceState | null = null;
   private lastRenderedFrame = -1;
 
@@ -115,6 +115,9 @@ export class FaceRenderer {
    * Single-frame expressions render once with no timer.
    */
   setState(state: FaceState): void {
+    // Skip if already in this state — don't restart the animation
+    if (state === this.currentState && this.animationTimer !== null) return;
+
     // Clear any running animation
     if (this.animationTimer !== null) {
       clearTimeout(this.animationTimer);
@@ -127,7 +130,6 @@ export class FaceRenderer {
 
     this.currentState = state;
     this.currentFrameIndex = 0;
-    this.needsFullClear = true;
 
     const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) return;
@@ -234,8 +236,7 @@ export class FaceRenderer {
     // Skip if same frame already rendered
     if (
       this.lastRenderedState === this.currentState &&
-      this.lastRenderedFrame === this.currentFrameIndex &&
-      !this.needsFullClear
+      this.lastRenderedFrame === this.currentFrameIndex
     ) {
       return;
     }
@@ -261,10 +262,10 @@ export class FaceRenderer {
     const parts: string[] = [];
     // Hide cursor
     parts.push('\x1b[?25l');
-    // Only full-clear on state change or first render
-    if (this.needsFullClear) {
+    // Only clear screen on very first render
+    if (!this.hasRenderedOnce) {
       parts.push('\x1b[2J');
-      this.needsFullClear = false;
+      this.hasRenderedOnce = true;
     }
 
     for (let r = 0; r < frame.art.length; r++) {
