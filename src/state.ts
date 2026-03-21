@@ -19,6 +19,8 @@ function strip(s: string): string {
 
 const IDLE_TIMEOUT_MS = 500;
 const DEBOUNCE_MS = 100;
+// Minimum bytes of printable text to trigger 'typing' state
+const MIN_PRINTABLE_LEN = 3;
 
 // ── Helper: match against a pattern list (first match wins) ─────────
 
@@ -37,7 +39,6 @@ function matchPatterns(text: string, entries: PatternEntry[]): PatternEntry | nu
 
 export class StateMachine {
   private state: FaceState = 'idle';
-  private pendingState: FaceState | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private onStateChange: (event: StateEvent) => void;
@@ -66,12 +67,18 @@ export class StateMachine {
    *   thinking > typing > idle
    */
   feed(data: string): void {
+    // Fast path: skip empty or trivially short data
+    if (data.length === 0) return;
+
     const clean = strip(data);
 
     // ── Reset idle timer ─────────────────────────────────────────
-    this.clearTimer('idleTimer');
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+    }
 
     this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
       this.onIdle();
     }, IDLE_TIMEOUT_MS);
 
@@ -85,7 +92,7 @@ export class StateMachine {
     // "typing" — any non-trivial printable text (but not human typing echo)
     if (!this.isHumanTyping()) {
       const printable = clean.replace(/[\x00-\x1f\x7f]/g, '').trim();
-      if (printable.length > 2) {
+      if (printable.length >= MIN_PRINTABLE_LEN) {
         this.transition('typing');
         return;
       }
@@ -116,7 +123,9 @@ export class StateMachine {
 
     // Debounce the callback — only fire after state is stable for DEBOUNCE_MS.
     // Internal state updates immediately so getState() is always current.
-    this.clearTimer('debounceTimer');
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+    }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       this.onStateChange({ prev, next: this.state, timestamp: Date.now() });

@@ -242,9 +242,9 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
     },
   });
 
-  // Handle resize
+  // Handle resize — invalidate pre-rendered frame cache
   process.on('SIGWINCH', () => {
-    renderer.render();
+    renderer.invalidateCache();
   });
 
   // Cleanup
