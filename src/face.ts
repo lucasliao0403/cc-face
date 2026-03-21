@@ -92,7 +92,10 @@ const DIM_OFF = '\x1b[0m';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
-const MIN_RENDER_INTERVAL_MS = 33; // ~30fps cap
+// 12fps is plenty for ASCII art — human eyes can't distinguish individual
+// ASCII frames above ~15fps. This keeps throughput under ~85KB/sec even
+// for large (54-row) faces, vs ~210KB/sec at 30fps.
+const MIN_RENDER_INTERVAL_MS = 83; // ~12fps cap
 
 export class FaceRenderer {
   private face: FaceDefinition;
@@ -100,23 +103,27 @@ export class FaceRenderer {
   private currentState: FaceState = 'idle';
   private currentFrameIndex = 0;
 
-  // Animation — single interval, time-based frame selection
-  private animationTimer: ReturnType<typeof setInterval> | null = null;
+  // Animation — self-throttling setTimeout with time-based frame selection.
+  // Unlike setInterval, setTimeout naturally adapts: if a frame write blocks
+  // (terminal can't keep up), the next tick is delayed, preventing the
+  // unbounded callback queue buildup that caused progressive lag.
+  private animationTimer: ReturnType<typeof setTimeout> | null = null;
   private animationStartTime = 0;
   private animCycleDuration = 0;
   private animForwardDuration = 0;
   private animFrameDuration = 0;
   private animFrameCount = 0;
   private animHasReverse = false;
+  private animTickMs = MIN_RENDER_INTERVAL_MS;
 
   // Render state
-  private lastRenderTime = 0;
   private stdoutDraining = true;
   private hasRenderedOnce = false;
   private lastRenderedState: FaceState | null = null;
   private lastRenderedFrame = -1;
 
-  // Pre-rendered frame cache — avoids all per-frame string allocation
+  // Pre-rendered frame cache — avoids all per-frame string allocation.
+  // Frames are clipped to the visible terminal area.
   private frameCache: Map<string, string[]> = new Map();
   private clearScreenFrame = '';
   private cachedCols = 0;
@@ -143,17 +150,22 @@ export class FaceRenderer {
     const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
     const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
     const pad = ' '.repeat(hOffset);
-    const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - this.face.width));
+    // Clip art to terminal width — don't write beyond terminal columns
+    const visibleArtWidth = Math.min(this.face.width, cols - hOffset);
+    const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - visibleArtWidth));
 
     // Pre-build clear screen frame (used only on first render)
     this.clearScreenFrame = HIDE_CURSOR + CLEAR_SCREEN;
+
+    // Determine visible row range — skip rows outside terminal
+    const maxVisibleRows = Math.max(0, rows - 1); // reserve 1 row for status
 
     for (const [stateName, expression] of Object.entries(this.face.expressions)) {
       const expr = expression as Expression;
       const rendered: string[] = [];
 
-      // Status line (same for all frames of this expression)
-      const statusRow = vOffset + expr.frames[0].art.length + 1;
+      // Status line row — clamp to last terminal row
+      const statusRow = Math.min(vOffset + expr.frames[0].art.length + 1, rows);
       const statusPad = Math.max(0, Math.floor((cols - stateName.length) / 2));
       const statusTrail = ' '.repeat(Math.max(0, cols - statusPad - stateName.length));
       const statusLine = `\x1b[${statusRow};1H${' '.repeat(statusPad)}${DIM_ON}${stateName}${DIM_OFF}${statusTrail}`;
@@ -163,9 +175,17 @@ export class FaceRenderer {
         let out = HIDE_CURSOR;
 
         for (let r = 0; r < frame.art.length; r++) {
-          out += `\x1b[${vOffset + r + 1};1H`;
+          const screenRow = vOffset + r + 1;
+          // Clip: skip rows that fall outside the terminal
+          if (screenRow < 1 || screenRow > maxVisibleRows) continue;
+
+          out += `\x1b[${screenRow};1H`;
           const rowSpans = spansByRow.get(r) ?? EMPTY_SPANS;
-          const colored = renderRow(frame.art[r], rowSpans, this.theme);
+          // Clip art to visible width
+          const artRow = visibleArtWidth < frame.art[r].length
+            ? frame.art[r].slice(0, visibleArtWidth)
+            : frame.art[r];
+          const colored = renderRow(artRow, rowSpans, this.theme);
           out += pad + colored + trailingPad;
         }
 
@@ -246,13 +266,25 @@ export class FaceRenderer {
     this.animCycleDuration = cycleDuration;
     this.animHasReverse = config.reverse;
     this.animationStartTime = Date.now();
+    this.animTickMs = Math.max(Math.round(frameDuration), MIN_RENDER_INTERVAL_MS);
 
-    // Single interval — tick rate is the slower of frame rate and render cap
-    const tickMs = Math.max(Math.round(frameDuration), MIN_RENDER_INTERVAL_MS);
-    this.animationTimer = setInterval(() => this.animationTick(), tickMs);
+    this.scheduleNextTick();
+  }
+
+  /**
+   * Self-throttling animation loop using setTimeout.
+   * Each tick schedules the NEXT tick only after completing, so if a
+   * stdout.write blocks (terminal slow), ticks naturally spread out
+   * instead of piling up in the callback queue.
+   */
+  private scheduleNextTick(): void {
+    this.animationTimer = setTimeout(() => this.animationTick(), this.animTickMs);
   }
 
   private animationTick(): void {
+    // Timer reference is consumed — mark null so stopAnimation() is idempotent
+    this.animationTimer = null;
+
     const elapsed = Date.now() - this.animationStartTime;
     const cyclePos = elapsed % this.animCycleDuration;
 
@@ -279,11 +311,14 @@ export class FaceRenderer {
       this.currentFrameIndex = newFrame;
       this.renderNow();
     }
+
+    // Schedule next tick AFTER this one completes (self-throttling)
+    this.scheduleNextTick();
   }
 
   private stopAnimation(): void {
     if (this.animationTimer !== null) {
-      clearInterval(this.animationTimer);
+      clearTimeout(this.animationTimer);
       this.animationTimer = null;
     }
   }
@@ -321,7 +356,6 @@ export class FaceRenderer {
       this.stdoutDraining = process.stdout.write(output);
     }
 
-    this.lastRenderTime = Date.now();
     this.lastRenderedState = this.currentState;
     this.lastRenderedFrame = this.currentFrameIndex;
   }
