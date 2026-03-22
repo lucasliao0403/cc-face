@@ -86,6 +86,7 @@ const EMPTY_SPANS: ColorSpan[] = [];
 // ── ANSI constants ──────────────────────────────────────────────────
 
 const HIDE_CURSOR = '\x1b[?25l';
+const CURSOR_HOME = '\x1b[H';
 const CLEAR_SCREEN = '\x1b[2J';
 const DIM_ON = '\x1b[2m';
 const DIM_OFF = '\x1b[0m';
@@ -101,9 +102,6 @@ export class FaceRenderer {
   private currentFrameIndex = 0;
 
   // Animation — self-throttling setTimeout with time-based frame selection.
-  // Unlike setInterval, setTimeout naturally adapts: if a frame write blocks
-  // (terminal can't keep up), the next tick is delayed, preventing the
-  // unbounded callback queue buildup that caused progressive lag.
   private animationTimer: ReturnType<typeof setTimeout> | null = null;
   private animationStartTime = 0;
   private animCycleDuration = 0;
@@ -119,10 +117,11 @@ export class FaceRenderer {
   private lastRenderedState: FaceState | null = null;
   private lastRenderedFrame = -1;
 
-  // Pre-rendered frame cache — avoids all per-frame string allocation.
-  // Frames are clipped to the visible terminal area.
-  private frameCache: Map<string, string[]> = new Map();
-  private clearScreenFrame = '';
+  // Pre-rendered frame cache stored as Buffers — avoids per-write UTF-8 encoding.
+  // Uses cursor-home + sequential rows instead of per-row cursor positioning,
+  // cutting ANSI escape sequences from ~40 per frame to 3.
+  private frameCache: Map<string, Buffer[]> = new Map();
+  private clearScreenBuf = Buffer.alloc(0);
   private cachedCols = 0;
   private cachedRows = 0;
 
@@ -136,6 +135,16 @@ export class FaceRenderer {
   }
 
   // ── Pre-render all frames ───────────────────────────────────────
+  //
+  // Strategy: instead of 40 individual \x1b[row;1H cursor-position escapes
+  // per frame (expensive for terminal to parse), we use:
+  //   \x1b[?25l  — hide cursor (1 escape)
+  //   \x1b[H     — cursor home (1 escape)
+  //   row\r\n    — sequential rows with carriage-return + newline
+  //   \x1b[2m    — dim for status (1 escape)
+  //
+  // This cuts terminal escape parsing from ~40 per frame to ~3.
+  // Empty lines pad for vertical centering. Rows are clipped to terminal size.
 
   private rebuildFrameCache(): void {
     const cols = process.stdout.columns ?? 80;
@@ -147,47 +156,58 @@ export class FaceRenderer {
     const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
     const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
     const pad = ' '.repeat(hOffset);
-    // Clip art to terminal width — don't write beyond terminal columns
     const visibleArtWidth = Math.min(this.face.width, cols - hOffset);
     const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - visibleArtWidth));
+    const emptyLine = ' '.repeat(cols);
 
-    // Pre-build clear screen frame (used only on first render)
-    this.clearScreenFrame = HIDE_CURSOR + CLEAR_SCREEN;
+    this.clearScreenBuf = Buffer.from(HIDE_CURSOR + CLEAR_SCREEN);
 
-    // Determine visible row range — skip rows outside terminal
-    const maxVisibleRows = Math.max(0, rows - 1); // reserve 1 row for status
+    // How many art rows fit on screen (reserve 1 for status)
+    const maxArtRows = Math.max(0, rows - vOffset - 1);
 
     for (const [stateName, expression] of Object.entries(this.face.expressions)) {
       const expr = expression as Expression;
-      const rendered: string[] = [];
+      const rendered: Buffer[] = [];
 
-      // Status line row — clamp to last terminal row
-      const statusRow = Math.min(vOffset + expr.frames[0].art.length + 1, rows);
+      // Status line content
       const statusPad = Math.max(0, Math.floor((cols - stateName.length) / 2));
       const statusTrail = ' '.repeat(Math.max(0, cols - statusPad - stateName.length));
-      const statusLine = `\x1b[${statusRow};1H${' '.repeat(statusPad)}${DIM_ON}${stateName}${DIM_OFF}${statusTrail}`;
+      const statusContent = ' '.repeat(statusPad) + DIM_ON + stateName + DIM_OFF + statusTrail;
 
       for (const frame of expr.frames) {
         const spansByRow = getSpansByRow(frame);
-        let out = HIDE_CURSOR;
+        const lines: string[] = [];
 
-        for (let r = 0; r < frame.art.length; r++) {
-          const screenRow = vOffset + r + 1;
-          // Clip: skip rows that fall outside the terminal
-          if (screenRow < 1 || screenRow > maxVisibleRows) continue;
+        // Start with hide cursor + cursor home
+        lines.push(HIDE_CURSOR + CURSOR_HOME);
 
-          out += `\x1b[${screenRow};1H`;
-          const rowSpans = spansByRow.get(r) ?? EMPTY_SPANS;
-          // Clip art to visible width
+        // Top padding (empty lines for vertical centering)
+        for (let i = 0; i < vOffset; i++) {
+          lines.push(emptyLine);
+        }
+
+        // Art rows (clipped to visible area)
+        const artRowCount = Math.min(frame.art.length, maxArtRows);
+        for (let r = 0; r < artRowCount; r++) {
           const artRow = visibleArtWidth < frame.art[r].length
             ? frame.art[r].slice(0, visibleArtWidth)
             : frame.art[r];
+          const rowSpans = spansByRow.get(r) ?? EMPTY_SPANS;
           const colored = renderRow(artRow, rowSpans, this.theme);
-          out += pad + colored + trailingPad;
+          lines.push(pad + colored + trailingPad);
         }
 
-        out += statusLine;
-        rendered.push(out);
+        // Status line
+        lines.push(statusContent);
+
+        // Bottom padding (fill rest of screen to overwrite stale content)
+        const usedRows = vOffset + artRowCount + 1;
+        for (let i = usedRows; i < rows; i++) {
+          lines.push(emptyLine);
+        }
+
+        // Join with \r\n and encode to Buffer once
+        rendered.push(Buffer.from(lines.join('\r\n')));
       }
 
       this.frameCache.set(stateName, rendered);
@@ -197,7 +217,6 @@ export class FaceRenderer {
   // ── Public API ──────────────────────────────────────────────────
 
   setState(state: FaceState): void {
-    // Skip if already animating this state
     if (state === this.currentState && this.animationTimer !== null) return;
 
     this.stopAnimation();
@@ -207,7 +226,6 @@ export class FaceRenderer {
     const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) return;
 
-    // Render first frame immediately
     this.renderNow();
 
     if (expression.frames.length > 1) {
@@ -215,9 +233,6 @@ export class FaceRenderer {
     }
   }
 
-  /**
-   * Force a re-render (e.g. on terminal resize).
-   */
   invalidateCache(): void {
     this.rebuildFrameCache();
     this.lastRenderedState = null;
@@ -225,9 +240,6 @@ export class FaceRenderer {
     this.renderNow();
   }
 
-  /**
-   * Show a centered message (e.g. disconnected notice).
-   */
   showMessage(msg: string): void {
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
@@ -251,12 +263,10 @@ export class FaceRenderer {
     const frameCount = expression.frames.length;
     const frameDuration = config.loopDuration / frameCount;
 
-    // Compute total cycle duration
     const forwardDuration = config.loopDuration;
     const reverseDuration = config.reverse ? config.loopDuration : 0;
     const cycleDuration = forwardDuration + reverseDuration + config.gap;
 
-    // Store animation params (avoids closure captures)
     this.animFrameCount = frameCount;
     this.animFrameDuration = frameDuration;
     this.animForwardDuration = forwardDuration;
@@ -268,18 +278,11 @@ export class FaceRenderer {
     this.scheduleNextTick();
   }
 
-  /**
-   * Self-throttling animation loop using setTimeout.
-   * Each tick schedules the NEXT tick only after completing, so if a
-   * stdout.write blocks (terminal slow), ticks naturally spread out
-   * instead of piling up in the callback queue.
-   */
   private scheduleNextTick(): void {
     this.animationTimer = setTimeout(() => this.animationTick(), this.animTickMs);
   }
 
   private animationTick(): void {
-    // Timer reference is consumed — mark null so stopAnimation() is idempotent
     this.animationTimer = null;
 
     const elapsed = Date.now() - this.animationStartTime;
@@ -287,20 +290,17 @@ export class FaceRenderer {
 
     let newFrame: number;
     if (cyclePos < this.animForwardDuration) {
-      // Forward phase
       newFrame = Math.min(
         Math.floor(cyclePos / this.animFrameDuration),
         this.animFrameCount - 1,
       );
     } else if (this.animHasReverse && cyclePos < this.animForwardDuration * 2) {
-      // Reverse phase
       const revPos = cyclePos - this.animForwardDuration;
       newFrame = Math.max(
         this.animFrameCount - 1 - Math.floor(revPos / this.animFrameDuration),
         0,
       );
     } else {
-      // Gap phase — hold first frame
       newFrame = 0;
     }
 
@@ -309,7 +309,6 @@ export class FaceRenderer {
       this.renderNow();
     }
 
-    // Schedule next tick AFTER this one completes (self-throttling)
     this.scheduleNextTick();
   }
 
@@ -325,14 +324,12 @@ export class FaceRenderer {
   private renderNow(): void {
     if (!this.stdoutDraining) return;
 
-    // Rebuild cache on terminal resize
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
     if (cols !== this.cachedCols || rows !== this.cachedRows) {
       this.rebuildFrameCache();
     }
 
-    // Skip if same frame already rendered
     if (
       this.lastRenderedState === this.currentState &&
       this.lastRenderedFrame === this.currentFrameIndex
@@ -345,9 +342,8 @@ export class FaceRenderer {
     const output = frames[this.currentFrameIndex];
     if (!output) return;
 
-    // Clear screen only on very first render
     if (!this.hasRenderedOnce) {
-      this.stdoutDraining = process.stdout.write(this.clearScreenFrame + output);
+      this.stdoutDraining = process.stdout.write(Buffer.concat([this.clearScreenBuf, output]));
       this.hasRenderedOnce = true;
     } else {
       this.stdoutDraining = process.stdout.write(output);
