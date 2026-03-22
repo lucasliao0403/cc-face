@@ -11,6 +11,10 @@ const DEBOUNCE_MS = 100;
 const FEED_SAMPLE_INTERVAL_MS = 50;
 // Minimum bytes of printable text to trigger 'typing' state
 const MIN_PRINTABLE_LEN = 3;
+// After seeing a thinking pattern, suppress typing transitions for this long.
+// Prevents rapid thinking↔typing oscillation caused by status text interleaved
+// with spinner characters during Claude's thinking phase.
+const THINKING_COOLDOWN_MS = 400;
 
 // ── Helper: match against a pattern list (first match wins) ─────────
 
@@ -38,6 +42,10 @@ export class StateMachine {
   // Accumulated PTY data between processing ticks
   private pendingData = '';
   private hasPendingData = false;
+
+  // Timestamp of last thinking pattern match — used to suppress
+  // typing transitions during the thinking cooldown window
+  private lastThinkingMatchTime = 0;
 
   constructor(onStateChange: (event: StateEvent) => void) {
     this.onStateChange = onStateChange;
@@ -110,12 +118,20 @@ export class StateMachine {
     // Realtime pattern matching (priority order)
     const match = matchPatterns(clean, realtimePatterns);
     if (match) {
+      if (match.state === 'thinking') {
+        this.lastThinkingMatchTime = Date.now();
+      }
       this.transition(match.state);
       return;
     }
 
     // "typing" — any non-trivial printable text (but not human typing echo)
+    // Suppress if we recently saw a thinking pattern — status text interleaved
+    // with spinners shouldn't flip us to typing mid-thought.
     if (!this.isHumanTyping()) {
+      const inThinkingCooldown = Date.now() - this.lastThinkingMatchTime < THINKING_COOLDOWN_MS;
+      if (inThinkingCooldown) return;
+
       const printable = clean.replace(/[\x00-\x1f\x7f]/g, '').trim();
       if (printable.length >= MIN_PRINTABLE_LEN) {
         this.transition('typing');
