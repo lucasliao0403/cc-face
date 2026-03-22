@@ -92,7 +92,7 @@ const DIM_OFF = '\x1b[0m';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
-const MIN_RENDER_INTERVAL_MS = 33; // ~30fps cap
+const MIN_RENDER_INTERVAL_MS = 83; // ~12fps cap
 
 export class FaceRenderer {
   private face: FaceDefinition;
