@@ -22,26 +22,32 @@ describe('StateMachine', () => {
 
   it('transitions to typing on normal text', () => {
     sm.feed('Hello world');
+    // Feed processing is sampled — advance past the sample interval (50ms)
+    vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('typing');
   });
 
   it('transitions to thinking on spinner chars', () => {
     sm.feed('⠋');
+    vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('thinking');
   });
 
   it('transitions to thinking on thinking phases', () => {
     sm.feed('✢');
+    vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('thinking');
   });
 
   it('transitions to thinking on keyword', () => {
     sm.feed('Thinking...');
+    vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('thinking');
   });
 
   it('transitions to idle after 500ms of no output', () => {
     sm.feed('Hello world');
+    vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('typing');
 
     vi.advanceTimersByTime(600);
@@ -51,8 +57,8 @@ describe('StateMachine', () => {
   it('calls onStateChange callback with correct StateEvent', () => {
     sm.feed('Hello world');
 
-    // Callback is debounced — advance past the debounce window
-    vi.advanceTimersByTime(150);
+    // Advance past sample interval (50ms) + debounce (100ms)
+    vi.advanceTimersByTime(200);
 
     expect(onChange).toHaveBeenCalledTimes(1);
     const event = onChange.mock.calls[0][0];
@@ -63,6 +69,7 @@ describe('StateMachine', () => {
 
   it('destroy() cleans up timers', () => {
     sm.feed('Hello world');
+    vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('typing');
 
     // Flush debounce so the typing callback fires
