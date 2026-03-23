@@ -83,22 +83,49 @@ function getSpansByRow(frame: Frame): Map<number, ColorSpan[]> {
 
 const EMPTY_SPANS: ColorSpan[] = [];
 
+// ── ANSI constants ──────────────────────────────────────────────────
+
+const HIDE_CURSOR = '\x1b[?25l';
+const CURSOR_HOME = '\x1b[H';
+const CLEAR_SCREEN = '\x1b[2J';
+const DIM_ON = '\x1b[2m';
+const DIM_OFF = '\x1b[0m';
+
 // ── FaceRenderer ────────────────────────────────────────────────────
 
-const MIN_RENDER_INTERVAL_MS = 33; // ~30fps
+const MIN_RENDER_INTERVAL_MS = 166; // ~6fps cap
 
 export class FaceRenderer {
   private face: FaceDefinition;
   private theme: ThemeColors;
   private currentState: FaceState = 'idle';
   private currentFrameIndex = 0;
+
+  // Animation — self-throttling setTimeout with time-based frame selection.
   private animationTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastRenderTime = 0;
-  private deferredRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  private cycleStartTime = 0;
+  private animCycleDuration = 0;
+  private animForwardDuration = 0;
+  private animFrameDuration = 0;
+  private animFrameCount = 0;
+  private animHasReverse = false;
+  private animGapMin = 0;
+  private animGapMax = 0;
+  private animTickMs = MIN_RENDER_INTERVAL_MS;
+
+  // Render state
   private stdoutDraining = true;
   private hasRenderedOnce = false;
   private lastRenderedState: FaceState | null = null;
   private lastRenderedFrame = -1;
+
+  // Pre-rendered frame cache stored as Buffers — avoids per-write UTF-8 encoding.
+  // Uses cursor-home + sequential rows instead of per-row cursor positioning,
+  // cutting ANSI escape sequences from ~40 per frame to 3.
+  private frameCache: Map<string, Buffer[]> = new Map();
+  private clearScreenBuf = Buffer.alloc(0);
+  private cachedCols = 0;
+  private cachedRows = 0;
 
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
@@ -106,134 +133,218 @@ export class FaceRenderer {
     process.stdout.on('drain', () => {
       this.stdoutDraining = true;
     });
+    this.rebuildFrameCache();
   }
 
-  /**
-   * Set the current face state.
-   * Starts a timeout-based animation cycle with phases:
-   *   Forward → Reverse (if config.reverse) → Gap → repeat
-   * Single-frame expressions render once with no timer.
-   */
+  // ── Pre-render all frames ───────────────────────────────────────
+  //
+  // Strategy: instead of 40 individual \x1b[row;1H cursor-position escapes
+  // per frame (expensive for terminal to parse), we use:
+  //   \x1b[?25l  — hide cursor (1 escape)
+  //   \x1b[H     — cursor home (1 escape)
+  //   row\r\n    — sequential rows with carriage-return + newline
+  //   \x1b[2m    — dim for status (1 escape)
+  //
+  // This cuts terminal escape parsing from ~40 per frame to ~3.
+  // Empty lines pad for vertical centering. Rows are clipped to terminal size.
+
+  private rebuildFrameCache(): void {
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+    this.cachedCols = cols;
+    this.cachedRows = rows;
+    this.frameCache.clear();
+
+    const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
+    const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
+    const pad = ' '.repeat(hOffset);
+    const visibleArtWidth = Math.min(this.face.width, cols - hOffset);
+    const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - visibleArtWidth));
+    const emptyLine = ' '.repeat(cols);
+
+    this.clearScreenBuf = Buffer.from(HIDE_CURSOR + CLEAR_SCREEN);
+
+    // How many art rows fit on screen (reserve 1 for status)
+    const maxArtRows = Math.max(0, rows - vOffset - 1);
+
+    for (const [stateName, expression] of Object.entries(this.face.expressions)) {
+      const expr = expression as Expression;
+      const rendered: Buffer[] = [];
+
+      // Status line content
+      const statusPad = Math.max(0, Math.floor((cols - stateName.length) / 2));
+      const statusTrail = ' '.repeat(Math.max(0, cols - statusPad - stateName.length));
+      const statusContent = ' '.repeat(statusPad) + DIM_ON + stateName + DIM_OFF + statusTrail;
+
+      for (const frame of expr.frames) {
+        const spansByRow = getSpansByRow(frame);
+        const lines: string[] = [];
+
+        // Start with hide cursor + cursor home
+        lines.push(HIDE_CURSOR + CURSOR_HOME);
+
+        // Top padding (empty lines for vertical centering)
+        for (let i = 0; i < vOffset; i++) {
+          lines.push(emptyLine);
+        }
+
+        // Art rows (clipped to visible area)
+        const artRowCount = Math.min(frame.art.length, maxArtRows);
+        for (let r = 0; r < artRowCount; r++) {
+          const artRow = visibleArtWidth < frame.art[r].length
+            ? frame.art[r].slice(0, visibleArtWidth)
+            : frame.art[r];
+          const rowSpans = spansByRow.get(r) ?? EMPTY_SPANS;
+          const colored = renderRow(artRow, rowSpans, this.theme);
+          lines.push(pad + colored + trailingPad);
+        }
+
+        // Status line
+        lines.push(statusContent);
+
+        // Bottom padding (fill rest of screen to overwrite stale content)
+        const usedRows = vOffset + artRowCount + 1;
+        for (let i = usedRows; i < rows; i++) {
+          lines.push(emptyLine);
+        }
+
+        // Join with \r\n and encode to Buffer once
+        rendered.push(Buffer.from(lines.join('\r\n')));
+      }
+
+      this.frameCache.set(stateName, rendered);
+    }
+  }
+
+  // ── Public API ──────────────────────────────────────────────────
+
   setState(state: FaceState): void {
-    // Skip if already in this state — don't restart the animation
     if (state === this.currentState && this.animationTimer !== null) return;
 
-    // Clear any running animation
-    if (this.animationTimer !== null) {
-      clearTimeout(this.animationTimer);
-      this.animationTimer = null;
-    }
-    if (this.deferredRenderTimer !== null) {
-      clearTimeout(this.deferredRenderTimer);
-      this.deferredRenderTimer = null;
-    }
-
+    this.stopAnimation();
     this.currentState = state;
     this.currentFrameIndex = 0;
 
     const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) return;
 
+    this.renderNow();
+
     if (expression.frames.length > 1) {
-      this.render();
-      this.startCycle(expression);
-    } else {
-      this.render();
+      this.startAnimation(expression);
     }
   }
 
-  /**
-   * Start a full animation cycle: forward → reverse → gap → repeat
-   */
-  private startCycle(expression: Expression): void {
+  invalidateCache(): void {
+    this.rebuildFrameCache();
+    this.lastRenderedState = null;
+    this.lastRenderedFrame = -1;
+    this.renderNow();
+  }
+
+  showMessage(msg: string): void {
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+    const hOffset = Math.max(0, Math.floor((cols - msg.length) / 2));
+    const vOffset = Math.max(0, Math.floor(rows / 2));
+
+    let out = HIDE_CURSOR + CLEAR_SCREEN;
+    out += `\x1b[${vOffset};1H`;
+    out += ' '.repeat(hOffset) + DIM_ON + msg + DIM_OFF;
+    process.stdout.write(out);
+  }
+
+  destroy(): void {
+    this.stopAnimation();
+  }
+
+  // ── Animation ───────────────────────────────────────────────────
+
+  private startAnimation(expression: Expression): void {
     const config = expression.config;
     const frameCount = expression.frames.length;
     const frameDuration = config.loopDuration / frameCount;
 
-    // Play frames forward: 0 → N-1
-    this.playSequence(expression, 0, frameCount - 1, 1, frameDuration, () => {
-      if (config.reverse) {
-        // Play frames in reverse: N-1 → 0
-        this.playSequence(expression, frameCount - 1, 0, -1, frameDuration, () => {
-          // Gap pause then restart cycle
-          if (config.gap > 0) {
-            this.animationTimer = setTimeout(() => this.startCycle(expression), config.gap);
-          } else {
-            this.animationTimer = setTimeout(() => this.startCycle(expression), 0);
-          }
-        });
-      } else {
-        // No reverse — gap then restart
-        if (config.gap > 0) {
-          this.animationTimer = setTimeout(() => this.startCycle(expression), config.gap);
-        } else {
-          this.animationTimer = setTimeout(() => this.startCycle(expression), 0);
-        }
-      }
-    });
+    const forwardDuration = config.loopDuration;
+    const reverseDuration = config.reverse ? config.loopDuration : 0;
+
+    this.animFrameCount = frameCount;
+    this.animFrameDuration = frameDuration;
+    this.animForwardDuration = forwardDuration;
+    this.animHasReverse = config.reverse;
+    this.animGapMin = config.gapMin ?? config.gap;
+    this.animGapMax = config.gapMax ?? config.gap;
+    this.animTickMs = Math.max(Math.round(frameDuration), MIN_RENDER_INTERVAL_MS);
+
+    this.startNewCycle();
+    this.scheduleNextTick();
   }
 
-  /**
-   * Play frames from `start` to `end` (inclusive) stepping by `step`,
-   * waiting `frameDuration` ms between each frame. Calls `onDone` when complete.
-   */
-  private playSequence(
-    expression: Expression,
-    start: number,
-    end: number,
-    step: number,
-    frameDuration: number,
-    onDone: () => void,
-  ): void {
-    let current = start + step; // First frame was already rendered
-    const tick = (): void => {
-      if ((step > 0 && current > end) || (step < 0 && current < end)) {
-        onDone();
-        return;
-      }
-      this.currentFrameIndex = current;
-      this.render();
-      current += step;
-      this.animationTimer = setTimeout(tick, frameDuration);
-    };
-    this.animationTimer = setTimeout(tick, frameDuration);
+  private startNewCycle(): void {
+    this.cycleStartTime = Date.now();
+    const gap = this.animGapMin + Math.random() * (this.animGapMax - this.animGapMin);
+    const reverseDuration = this.animHasReverse ? this.animForwardDuration : 0;
+    this.animCycleDuration = this.animForwardDuration + reverseDuration + gap;
   }
 
-  /**
-   * Throttle wrapper: ensures renders happen at most ~30fps.
-   * Schedules a deferred render so the latest frame is never lost.
-   */
-  render(): void {
-    const now = Date.now();
-    const elapsed = now - this.lastRenderTime;
+  private scheduleNextTick(): void {
+    this.animationTimer = setTimeout(() => this.animationTick(), this.animTickMs);
+  }
 
-    if (elapsed < MIN_RENDER_INTERVAL_MS) {
-      // Too soon — schedule a deferred render if not already pending
-      if (this.deferredRenderTimer === null) {
-        this.deferredRenderTimer = setTimeout(() => {
-          this.deferredRenderTimer = null;
-          this.renderNow();
-        }, MIN_RENDER_INTERVAL_MS - elapsed);
-      }
-      return;
+  private animationTick(): void {
+    this.animationTimer = null;
+
+    const elapsed = Date.now() - this.cycleStartTime;
+
+    // If we've passed the end of this cycle, start a new one with a fresh random gap
+    if (elapsed >= this.animCycleDuration) {
+      this.startNewCycle();
     }
 
-    // Enough time has passed — render immediately
-    if (this.deferredRenderTimer !== null) {
-      clearTimeout(this.deferredRenderTimer);
-      this.deferredRenderTimer = null;
+    const cyclePos = Date.now() - this.cycleStartTime;
+
+    let newFrame: number;
+    if (cyclePos < this.animForwardDuration) {
+      newFrame = Math.min(
+        Math.floor(cyclePos / this.animFrameDuration),
+        this.animFrameCount - 1,
+      );
+    } else if (this.animHasReverse && cyclePos < this.animForwardDuration * 2) {
+      const revPos = cyclePos - this.animForwardDuration;
+      newFrame = Math.max(
+        this.animFrameCount - 1 - Math.floor(revPos / this.animFrameDuration),
+        0,
+      );
+    } else {
+      newFrame = 0;
     }
-    this.renderNow();
+
+    if (newFrame !== this.currentFrameIndex) {
+      this.currentFrameIndex = newFrame;
+      this.renderNow();
+    }
+
+    this.scheduleNextTick();
   }
 
-  /**
-   * Render the current frame to the terminal, centered both
-   * horizontally and vertically. Owns the entire terminal.
-   */
+  private stopAnimation(): void {
+    if (this.animationTimer !== null) {
+      clearTimeout(this.animationTimer);
+      this.animationTimer = null;
+    }
+  }
+
+  // ── Rendering ───────────────────────────────────────────────────
+
   private renderNow(): void {
     if (!this.stdoutDraining) return;
 
-    // Skip if same frame already rendered
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+    if (cols !== this.cachedCols || rows !== this.cachedRows) {
+      this.rebuildFrameCache();
+    }
+
     if (
       this.lastRenderedState === this.currentState &&
       this.lastRenderedFrame === this.currentFrameIndex
@@ -241,83 +352,19 @@ export class FaceRenderer {
       return;
     }
 
-    const expression = this.face.expressions[this.currentState] as
-      | Expression
-      | undefined;
-    if (!expression) return;
+    const frames = this.frameCache.get(this.currentState);
+    if (!frames) return;
+    const output = frames[this.currentFrameIndex];
+    if (!output) return;
 
-    const frame: Frame = expression.frames[this.currentFrameIndex];
-    if (!frame) return;
-
-    const cols = process.stdout.columns ?? 80;
-    const rows = process.stdout.rows ?? 24;
-    const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
-    const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
-    const pad = ' '.repeat(hOffset);
-    // Trailing spaces to overwrite stale content without screen clear
-    const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - this.face.width));
-
-    const spansByRow = getSpansByRow(frame);
-
-    const parts: string[] = [];
-    // Hide cursor
-    parts.push('\x1b[?25l');
-    // Only clear screen on very first render
     if (!this.hasRenderedOnce) {
-      parts.push('\x1b[2J');
+      this.stdoutDraining = process.stdout.write(Buffer.concat([this.clearScreenBuf, output]));
       this.hasRenderedOnce = true;
+    } else {
+      this.stdoutDraining = process.stdout.write(output);
     }
 
-    for (let r = 0; r < frame.art.length; r++) {
-      // Move cursor to vertically centered row (1-indexed)
-      parts.push(`\x1b[${vOffset + r + 1};1H`);
-      // Build colored row
-      const rowSpans = spansByRow.get(r) ?? EMPTY_SPANS;
-      const colored = renderRow(frame.art[r], rowSpans, this.theme);
-      parts.push(pad, colored, trailingPad);
-    }
-
-    // Status text below the face (dimmed)
-    const statusRow = vOffset + frame.art.length + 1;
-    const statusText = this.currentState;
-    const statusPad = Math.max(0, Math.floor((cols - statusText.length) / 2));
-    const statusTrail = ' '.repeat(Math.max(0, cols - statusPad - statusText.length));
-    parts.push(`\x1b[${statusRow};1H`);
-    parts.push(' '.repeat(statusPad), '\x1b[2m', statusText, '\x1b[0m', statusTrail);
-
-    const out = parts.join('');
-    this.stdoutDraining = process.stdout.write(out);
-    this.lastRenderTime = Date.now();
     this.lastRenderedState = this.currentState;
     this.lastRenderedFrame = this.currentFrameIndex;
-  }
-
-  /**
-   * Show a centered message (e.g. disconnected notice).
-   */
-  showMessage(msg: string): void {
-    const cols = process.stdout.columns ?? 80;
-    const rows = process.stdout.rows ?? 24;
-    const hOffset = Math.max(0, Math.floor((cols - msg.length) / 2));
-    const vOffset = Math.max(0, Math.floor(rows / 2));
-
-    let out = '\x1b[?25l\x1b[2J';
-    out += `\x1b[${vOffset};1H`;
-    out += ' '.repeat(hOffset) + '\x1b[2m' + msg + '\x1b[0m';
-    process.stdout.write(out);
-  }
-
-  /**
-   * Stop animation timer and clean up.
-   */
-  destroy(): void {
-    if (this.animationTimer !== null) {
-      clearTimeout(this.animationTimer);
-      this.animationTimer = null;
-    }
-    if (this.deferredRenderTimer !== null) {
-      clearTimeout(this.deferredRenderTimer);
-      this.deferredRenderTimer = null;
-    }
   }
 }

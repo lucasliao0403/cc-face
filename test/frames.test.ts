@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { defaultFace } from '../src/frames.js';
 
-const REQUIRED_EXPRESSIONS = ['idle', 'typing', 'thinking'];
+const REQUIRED_EXPRESSIONS = ['idle', 'typing', 'thinking', 'listening'];
 
 describe('defaultFace', () => {
   it('has all required expressions', () => {

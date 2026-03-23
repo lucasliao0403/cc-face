@@ -82,7 +82,7 @@ function loadExpression(name: string): Expression {
 
 // ── Build FaceDefinition ─────────────────────────────────────────────
 
-const ALL_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking'];
+const ALL_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking', 'listening'];
 
 export function loadDefaultFace(): FaceDefinition {
   const expressions: Record<string, Expression> = {};
