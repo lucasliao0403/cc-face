@@ -1,6 +1,7 @@
 import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole } from './types.js';
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
+import { config } from './config.js';
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -93,10 +94,12 @@ const DIM_OFF = '\x1b[0m';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
-const MIN_RENDER_INTERVAL_MS = 166; // ~6fps cap
-const TRANSITION_DURATION_MS = 300;
-const TRANSITION_TICK_MS = 33; // ~30fps during transitions
-const SIGMOID_STEEPNESS = 7; // higher = sharper S-curve
+const {
+  minRenderIntervalMs: MIN_RENDER_INTERVAL_MS,
+  transitionDurationMs: TRANSITION_DURATION_MS,
+  transitionTickMs: TRANSITION_TICK_MS,
+  sigmoidSteepness: SIGMOID_STEEPNESS,
+} = config;
 
 export class FaceRenderer {
   private face: FaceDefinition;

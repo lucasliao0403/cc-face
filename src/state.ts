@@ -1,23 +1,18 @@
 import { FaceState, StateEvent } from './types.js';
 import { stripAnsi } from './utils.js';
 import { realtimePatterns, PatternEntry } from './patterns.js';
+import { config } from './config.js';
 
 // ── Timeout constants ────────────────────────────────────────────────
 
-const IDLE_TIMEOUT_MS = 500;
-const DEBOUNCE_MS = 100;
-// How often to process accumulated PTY data (ms).
-// Reduces per-second regex ops and timer churn from hundreds to ~20.
-const FEED_SAMPLE_INTERVAL_MS = 50;
-// Minimum bytes of printable text to trigger 'typing' state
-const MIN_PRINTABLE_LEN = 3;
-// After seeing a thinking pattern, suppress typing transitions for this long.
-// Prevents rapid thinking↔typing oscillation caused by status text interleaved
-// with spinner characters during Claude's thinking phase.
-const THINKING_COOLDOWN_MS = 400;
-// How long after the last keystroke before we leave 'listening' state.
-// Must be long enough that normal typing pauses don't flicker back to idle.
-const LISTENING_TIMEOUT_MS = 1000;
+const {
+  idleTimeoutMs: IDLE_TIMEOUT_MS,
+  debounceMs: DEBOUNCE_MS,
+  feedSampleIntervalMs: FEED_SAMPLE_INTERVAL_MS,
+  minPrintableLen: MIN_PRINTABLE_LEN,
+  thinkingCooldownMs: THINKING_COOLDOWN_MS,
+  listeningTimeoutMs: LISTENING_TIMEOUT_MS,
+} = config;
 
 // ── Helper: match against a pattern list (first match wins) ─────────
 
