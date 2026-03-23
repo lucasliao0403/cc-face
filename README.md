@@ -1,11 +1,11 @@
-# claude-face
+# cc-face
 
 Animated ASCII face for Claude Code — reacts to AI state in real-time.
 
 ## Install
 
 ```bash
-npm i -g claude-face
+npm i -g cc-face
 ```
 
 ## Usage
@@ -14,12 +14,12 @@ Two terminals: Claude runs in one, the face renders in the other. They talk over
 
 **Terminal 1** — launch Claude with the face server:
 ```bash
-claude-face
+cc-face
 ```
 
 **Terminal 2** — open the face renderer:
 ```bash
-claude-face -face
+cc-face -face
 ```
 
 ### Options
@@ -37,7 +37,7 @@ claude-face -face
 Export a `FaceDefinition` from a TypeScript file:
 
 ```ts
-import { FaceDefinition } from 'claude-face/src/types';
+import { FaceDefinition } from 'cc-face/src/types';
 
 const myFace: FaceDefinition = {
   name: 'robot',
@@ -54,7 +54,7 @@ export default myFace;
 ```
 
 ```bash
-claude-face --face ./my-face.ts
+cc-face --face ./my-face.ts
 ```
 
 ## Local development

@@ -95,9 +95,9 @@ function parseArgs(argv: string[]): CliOptions {
 // ── Help text ───────────────────────────────────────────────────────
 
 const HELP_TEXT = `\
-claude-face — Animated ASCII face for Claude Code
+cc-face — Animated ASCII face for Claude Code
 
-Usage: claude-face [options]
+Usage: cc-face [options]
 
 Options:
   --face <path>          Load a custom face definition
@@ -146,6 +146,6 @@ async function main() {
 
 main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`claude-face: ${message}`);
+  console.error(`cc-face: ${message}`);
   process.exit(1);
 });

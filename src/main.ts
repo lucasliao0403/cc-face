@@ -153,7 +153,7 @@ export async function run(options: CliOptions): Promise<void> {
   const socketPath = getSocketPath();
   const server = new StateServer(socketPath);
   process.stderr.write(
-    `Face server listening. In another terminal run: claude-face -face\n`,
+    `Face server listening. In another terminal run: cc-face -face\n`,
   );
 
   // Spawn Claude PTY at full terminal size
@@ -223,14 +223,14 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
   const socketPath = getSocketPath();
 
   renderer.setState('idle');
-  renderer.showMessage('Waiting for claude-face...');
+  renderer.showMessage('Waiting for cc-face...');
 
   // Connect to wrapper's IPC server
   const client = new StateClient(socketPath, (state) => {
     renderer.setState(state as FaceState);
   }, {
     onDisconnect() {
-      renderer.showMessage('Disconnected. Waiting for claude-face...');
+      renderer.showMessage('Disconnected. Waiting for cc-face...');
     },
     onConnect() {
       renderer.setState('idle');
