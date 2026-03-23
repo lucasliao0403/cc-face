@@ -17,7 +17,9 @@ export interface Frame {
 export interface AnimationConfig {
   loopDuration: number;   // ms to play all frames forward
   reverse: boolean;       // play frames backwards after forward
-  gap: number;            // ms pause between cycles
+  gap: number;            // ms pause between cycles (fixed, or min if gapMax set)
+  gapMin?: number;        // optional: random gap minimum (overrides gap)
+  gapMax?: number;        // optional: random gap maximum
 }
 
 export interface Expression {

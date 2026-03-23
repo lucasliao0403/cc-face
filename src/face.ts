@@ -103,12 +103,14 @@ export class FaceRenderer {
 
   // Animation — self-throttling setTimeout with time-based frame selection.
   private animationTimer: ReturnType<typeof setTimeout> | null = null;
-  private animationStartTime = 0;
+  private cycleStartTime = 0;
   private animCycleDuration = 0;
   private animForwardDuration = 0;
   private animFrameDuration = 0;
   private animFrameCount = 0;
   private animHasReverse = false;
+  private animGapMin = 0;
+  private animGapMax = 0;
   private animTickMs = MIN_RENDER_INTERVAL_MS;
 
   // Render state
@@ -265,17 +267,24 @@ export class FaceRenderer {
 
     const forwardDuration = config.loopDuration;
     const reverseDuration = config.reverse ? config.loopDuration : 0;
-    const cycleDuration = forwardDuration + reverseDuration + config.gap;
 
     this.animFrameCount = frameCount;
     this.animFrameDuration = frameDuration;
     this.animForwardDuration = forwardDuration;
-    this.animCycleDuration = cycleDuration;
     this.animHasReverse = config.reverse;
-    this.animationStartTime = Date.now();
+    this.animGapMin = config.gapMin ?? config.gap;
+    this.animGapMax = config.gapMax ?? config.gap;
     this.animTickMs = Math.max(Math.round(frameDuration), MIN_RENDER_INTERVAL_MS);
 
+    this.startNewCycle();
     this.scheduleNextTick();
+  }
+
+  private startNewCycle(): void {
+    this.cycleStartTime = Date.now();
+    const gap = this.animGapMin + Math.random() * (this.animGapMax - this.animGapMin);
+    const reverseDuration = this.animHasReverse ? this.animForwardDuration : 0;
+    this.animCycleDuration = this.animForwardDuration + reverseDuration + gap;
   }
 
   private scheduleNextTick(): void {
@@ -285,8 +294,14 @@ export class FaceRenderer {
   private animationTick(): void {
     this.animationTimer = null;
 
-    const elapsed = Date.now() - this.animationStartTime;
-    const cyclePos = elapsed % this.animCycleDuration;
+    const elapsed = Date.now() - this.cycleStartTime;
+
+    // If we've passed the end of this cycle, start a new one with a fresh random gap
+    if (elapsed >= this.animCycleDuration) {
+      this.startNewCycle();
+    }
+
+    const cyclePos = Date.now() - this.cycleStartTime;
 
     let newFrame: number;
     if (cyclePos < this.animForwardDuration) {
