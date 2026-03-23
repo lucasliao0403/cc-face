@@ -8,7 +8,7 @@ import { StateServer, StateClient, getSocketPath } from './ipc.js';
 
 // ── Required expression keys ────────────────────────────────────────
 
-const REQUIRED_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking'];
+const REQUIRED_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking', 'listening'];
 
 // ── Face validation ─────────────────────────────────────────────────
 
@@ -166,22 +166,17 @@ export async function run(options: CliOptions): Promise<void> {
     server.broadcast(event.next);
   });
 
-  // Track human typing to suppress PTY echo from triggering 'typing' state
-  let lastStdinTime = 0;
-  const HUMAN_TYPING_WINDOW_MS = 300;
-  stateMachine.setHumanTypingCheck(() => Date.now() - lastStdinTime < HUMAN_TYPING_WINDOW_MS);
-
   // Wire PTY data → stdout + state machine
   pty.onData((data) => {
     process.stdout.write(data);
     stateMachine.feed(data);
   });
 
-  // Wire stdin → PTY
+  // Wire stdin → PTY + notify state machine of human input
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.on('data', (data) => {
-    lastStdinTime = Date.now();
+    stateMachine.notifyHumanInput();
     pty.write(data.toString());
   });
 

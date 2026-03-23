@@ -67,6 +67,46 @@ describe('StateMachine', () => {
     expect(typeof event.timestamp).toBe('number');
   });
 
+  it('transitions to listening on human input', () => {
+    sm.notifyHumanInput();
+    expect(sm.getState()).toBe('listening');
+  });
+
+  it('listening returns to idle after timeout', () => {
+    sm.notifyHumanInput();
+    expect(sm.getState()).toBe('listening');
+
+    vi.advanceTimersByTime(1100);
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('listening does not override thinking', () => {
+    sm.feed('⠋');
+    vi.advanceTimersByTime(60);
+    expect(sm.getState()).toBe('thinking');
+
+    sm.notifyHumanInput();
+    expect(sm.getState()).toBe('thinking');
+  });
+
+  it('listening does not override typing', () => {
+    sm.feed('Hello world');
+    vi.advanceTimersByTime(60);
+    expect(sm.getState()).toBe('typing');
+
+    sm.notifyHumanInput();
+    expect(sm.getState()).toBe('typing');
+  });
+
+  it('thinking overrides listening', () => {
+    sm.notifyHumanInput();
+    expect(sm.getState()).toBe('listening');
+
+    sm.feed('⠋');
+    vi.advanceTimersByTime(60);
+    expect(sm.getState()).toBe('thinking');
+  });
+
   it('destroy() cleans up timers', () => {
     sm.feed('Hello world');
     vi.advanceTimersByTime(60);

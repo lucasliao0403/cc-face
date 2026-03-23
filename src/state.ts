@@ -15,6 +15,9 @@ const MIN_PRINTABLE_LEN = 3;
 // Prevents rapid thinking↔typing oscillation caused by status text interleaved
 // with spinner characters during Claude's thinking phase.
 const THINKING_COOLDOWN_MS = 400;
+// How long after the last keystroke before we leave 'listening' state.
+// Must be long enough that normal typing pauses don't flicker back to idle.
+const LISTENING_TIMEOUT_MS = 1000;
 
 // ── Helper: match against a pattern list (first match wins) ─────────
 
@@ -36,8 +39,8 @@ export class StateMachine {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private feedTimer: ReturnType<typeof setTimeout> | null = null;
+  private listeningTimer: ReturnType<typeof setTimeout> | null = null;
   private onStateChange: (event: StateEvent) => void;
-  private isHumanTyping: () => boolean = () => false;
 
   // Accumulated PTY data between processing ticks
   private pendingData = '';
@@ -51,16 +54,29 @@ export class StateMachine {
     this.onStateChange = onStateChange;
   }
 
-  /**
-   * Set a callback that returns true when the human is actively typing.
-   * When true, PTY echo data won't trigger the 'typing' state.
-   */
-  setHumanTypingCheck(check: () => boolean): void {
-    this.isHumanTyping = check;
-  }
-
   getState(): FaceState {
     return this.state;
+  }
+
+  /**
+   * Called when the human presses a key. Transitions to 'listening'
+   * and resets the listening timeout. When the user stops typing for
+   * LISTENING_TIMEOUT_MS, transitions back to idle.
+   */
+  notifyHumanInput(): void {
+    // Don't override thinking/typing — Claude is actively doing something
+    if (this.state === 'thinking' || this.state === 'typing') return;
+
+    this.transition('listening');
+
+    // Reset listening timeout
+    if (this.listeningTimer !== null) clearTimeout(this.listeningTimer);
+    this.listeningTimer = setTimeout(() => {
+      this.listeningTimer = null;
+      if (this.state === 'listening') {
+        this.transition('idle');
+      }
+    }, LISTENING_TIMEOUT_MS);
   }
 
   /**
@@ -95,6 +111,7 @@ export class StateMachine {
     if (this.idleTimer !== null) { clearTimeout(this.idleTimer); this.idleTimer = null; }
     if (this.debounceTimer !== null) { clearTimeout(this.debounceTimer); this.debounceTimer = null; }
     if (this.feedTimer !== null) { clearTimeout(this.feedTimer); this.feedTimer = null; }
+    if (this.listeningTimer !== null) { clearTimeout(this.listeningTimer); this.listeningTimer = null; }
     this.pendingData = '';
     this.hasPendingData = false;
   }
@@ -121,14 +138,20 @@ export class StateMachine {
       if (match.state === 'thinking') {
         this.lastThinkingMatchTime = Date.now();
       }
+      // Cancel listening state — Claude is responding
+      if (this.listeningTimer !== null) {
+        clearTimeout(this.listeningTimer);
+        this.listeningTimer = null;
+      }
       this.transition(match.state);
       return;
     }
 
-    // "typing" — any non-trivial printable text (but not human typing echo)
-    // Suppress if we recently saw a thinking pattern — status text interleaved
-    // with spinners shouldn't flip us to typing mid-thought.
-    if (!this.isHumanTyping()) {
+    // "typing" — non-trivial printable text from Claude (not human echo).
+    // If we're in listening state, PTY echo from human keystrokes will appear
+    // but it's short (1-2 chars per keystroke). MIN_PRINTABLE_LEN filters that.
+    // Suppress if we recently saw a thinking pattern.
+    if (this.state !== 'listening') {
       const inThinkingCooldown = Date.now() - this.lastThinkingMatchTime < THINKING_COOLDOWN_MS;
       if (inThinkingCooldown) return;
 

@@ -31,12 +31,12 @@ export interface FaceDefinition {
   width: number;
   height: number;
   expressions: Record<string, Expression>;
-  // Required keys: idle, typing, thinking
+  // Required keys: idle, typing, thinking, listening
 }
 
 // ── State Types ──────────────────────────────────────────────────────
 
-export type FaceState = 'idle' | 'typing' | 'thinking';
+export type FaceState = 'idle' | 'typing' | 'thinking' | 'listening';
 
 export interface StateEvent {
   prev: FaceState;
