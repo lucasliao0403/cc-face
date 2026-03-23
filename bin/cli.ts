@@ -35,7 +35,7 @@ function parseArgs(argv: string[]): CliOptions {
       continue;
     }
 
-    if (arg === '--face-only') {
+    if (arg === '-face' || arg === '-f') {
       options.faceOnly = true;
       continue;
     }
@@ -95,13 +95,13 @@ function parseArgs(argv: string[]): CliOptions {
 // ── Help text ───────────────────────────────────────────────────────
 
 const HELP_TEXT = `\
-claude-face — Animated ASCII face for Claude Code
+cc-face — Animated ASCII face for Claude Code
 
-Usage: claude-face [options]
+Usage: cc-face [options]
 
 Options:
   --face <path>          Load a custom face definition
-  --face-only            Run only the face renderer (connect to running wrapper)
+  -face, -f              Run only the face renderer (connect to running wrapper)
   --theme dark|light|auto  Color theme (default: auto)
   --no-face              Run Claude without the face overlay
   --debug                Print diagnostic info before launching
@@ -146,6 +146,6 @@ async function main() {
 
 main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
-  console.error(`claude-face: ${message}`);
+  console.error(`cc-face: ${message}`);
   process.exit(1);
 });

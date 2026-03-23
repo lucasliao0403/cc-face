@@ -4,7 +4,7 @@
   "description": "Animated ASCII face for Claude Code",
   "type": "module",
   "bin": {
-    "claude-face": "./dist/bin/cli.js"
+    "cc-face": "./dist/bin/cli.js"
   },
   "files": [
     "dist",

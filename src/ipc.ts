@@ -8,7 +8,7 @@ import { config } from './config.js';
 
 export function getSocketPath(): string {
   const tmpdir = os.tmpdir();
-  return `${tmpdir}/claude-face.sock`;
+  return `${tmpdir}/cc-face.sock`;
 }
 
 // ── Server (wrapper process — terminal 1) ───────────────────────────
