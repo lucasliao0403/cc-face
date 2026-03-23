@@ -4,7 +4,10 @@
       "Bash(npm run:*)",
       "Bash(npm test:*)",
       "Bash(git stash:*)",
-      "Bash(npx vitest:*)"
+      "Bash(npx vitest:*)",
+      "Bash(grep -l:*)",
+      "Bash(git checkout:*)",
+      "Bash(git add:*)"
     ]
   }
 }
