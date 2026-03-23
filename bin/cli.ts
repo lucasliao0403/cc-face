@@ -35,7 +35,7 @@ function parseArgs(argv: string[]): CliOptions {
       continue;
     }
 
-    if (arg === '--face-only') {
+    if (arg === '-face' || arg === '-f') {
       options.faceOnly = true;
       continue;
     }
@@ -101,7 +101,7 @@ Usage: claude-face [options]
 
 Options:
   --face <path>          Load a custom face definition
-  --face-only            Run only the face renderer (connect to running wrapper)
+  -face, -f              Run only the face renderer (connect to running wrapper)
   --theme dark|light|auto  Color theme (default: auto)
   --no-face              Run Claude without the face overlay
   --debug                Print diagnostic info before launching
