@@ -6,8 +6,12 @@
   "bin": {
     "claude-face": "./dist/bin/cli.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || true",
+    "prepublishOnly": "npm run build",
     "build": "tsc",
     "dev": "tsx bin/cli.ts",
     "test": "vitest run",
