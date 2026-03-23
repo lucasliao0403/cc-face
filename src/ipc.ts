@@ -2,6 +2,7 @@ import * as net from 'node:net';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { FaceState, IpcStateMessage } from './types.js';
+import { config } from './config.js';
 
 // ── Socket path ─────────────────────────────────────────────────────
 
@@ -133,7 +134,7 @@ export class StateClient {
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       this.connect();
-    }, 1000);
+    }, config.ipcRetryMs);
   }
 
   close(): void {

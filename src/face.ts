@@ -1,6 +1,7 @@
-import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig } from './types.js';
+import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole } from './types.js';
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
+import { config } from './config.js';
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -93,7 +94,12 @@ const DIM_OFF = '\x1b[0m';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
-const MIN_RENDER_INTERVAL_MS = 166; // ~6fps cap
+const {
+  minRenderIntervalMs: MIN_RENDER_INTERVAL_MS,
+  transitionDurationMs: TRANSITION_DURATION_MS,
+  transitionTickMs: TRANSITION_TICK_MS,
+  sigmoidSteepness: SIGMOID_STEEPNESS,
+} = config;
 
 export class FaceRenderer {
   private face: FaceDefinition;
@@ -126,6 +132,17 @@ export class FaceRenderer {
   private clearScreenBuf = Buffer.alloc(0);
   private cachedCols = 0;
   private cachedRows = 0;
+
+  // Transition state — per-character flip with sigmoid-distributed timing.
+  private transitioning = false;
+  private transitionTimer: ReturnType<typeof setTimeout> | null = null;
+  private transitionStartTime = 0;
+  private transitionFlipTimes: Float32Array | null = null;
+  private transitionOldArt: string[] = [];
+  private transitionNewArt: string[] = [];
+  private transitionOldRoles: (ColorRole | null)[][] = [];
+  private transitionNewRoles: (ColorRole | null)[][] = [];
+  private transitionNewState: FaceState = 'idle';
 
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
@@ -219,23 +236,41 @@ export class FaceRenderer {
   // ── Public API ──────────────────────────────────────────────────
 
   setState(state: FaceState): void {
-    if (state === this.currentState && this.animationTimer !== null) return;
+    if (state === this.currentState && !this.transitioning && this.animationTimer !== null) return;
+
+    // Capture where we're transitioning *from* before clearing state.
+    const fromState = this.transitioning ? this.transitionNewState : this.currentState;
+    const fromFrameIdx = this.transitioning ? 0 : this.currentFrameIndex;
 
     this.stopAnimation();
+    this.stopTransition();
+
     this.currentState = state;
     this.currentFrameIndex = 0;
 
     const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) return;
 
-    this.renderNow();
+    // If we've already rendered and the state actually changed, transition.
+    if (this.hasRenderedOnce && fromState !== state) {
+      const fromExpr = this.face.expressions[fromState] as Expression | undefined;
+      if (fromExpr) {
+        const oldFrame = fromExpr.frames[fromFrameIdx] ?? fromExpr.frames[0];
+        const newFrame = expression.frames[0];
+        this.beginTransition(oldFrame, newFrame, state);
+        return;
+      }
+    }
 
+    // First render or missing old expression — hard cut.
+    this.renderNow();
     if (expression.frames.length > 1) {
       this.startAnimation(expression);
     }
   }
 
   invalidateCache(): void {
+    this.stopTransition();
     this.rebuildFrameCache();
     this.lastRenderedState = null;
     this.lastRenderedFrame = -1;
@@ -256,6 +291,182 @@ export class FaceRenderer {
 
   destroy(): void {
     this.stopAnimation();
+    this.stopTransition();
+  }
+
+  // ── Transition ─────────────────────────────────────────────────
+
+  private buildRoleGrid(frame: Frame, artRows: number, artCols: number): (ColorRole | null)[][] {
+    const spansByRow = getSpansByRow(frame);
+    const grid: (ColorRole | null)[][] = [];
+    for (let r = 0; r < artRows; r++) {
+      const row: (ColorRole | null)[] = new Array(artCols).fill(null);
+      const spans = spansByRow.get(r) ?? EMPTY_SPANS;
+      for (const span of spans) {
+        const end = Math.min(span.col + span.len, artCols);
+        for (let c = span.col; c < end; c++) {
+          row[c] = span.role;
+        }
+      }
+      grid.push(row);
+    }
+    return grid;
+  }
+
+  private generateFlipTimes(totalPositions: number, duration: number): Float32Array {
+    const times = new Float32Array(totalPositions);
+    const scale = duration / SIGMOID_STEEPNESS;
+    const half = duration / 2;
+    for (let i = 0; i < totalPositions; i++) {
+      // Uniform random in (0,1), clamped away from extremes to avoid ±Infinity
+      const u = 0.001 + Math.random() * 0.998;
+      // Logistic quantile — maps uniform distribution to sigmoid-shaped timing
+      times[i] = Math.max(0, Math.min(duration, half + scale * Math.log(u / (1 - u))));
+    }
+    return times;
+  }
+
+  private beginTransition(oldFrame: Frame, newFrame: Frame, toState: FaceState): void {
+    const artRows = Math.max(oldFrame.art.length, newFrame.art.length);
+    const artCols = this.face.width;
+
+    this.transitionOldArt = oldFrame.art;
+    this.transitionNewArt = newFrame.art;
+    this.transitionOldRoles = this.buildRoleGrid(oldFrame, artRows, artCols);
+    this.transitionNewRoles = this.buildRoleGrid(newFrame, artRows, artCols);
+    this.transitionNewState = toState;
+    this.transitionFlipTimes = this.generateFlipTimes(artRows * artCols, TRANSITION_DURATION_MS);
+    this.transitionStartTime = Date.now();
+    this.transitioning = true;
+
+    // Invalidate so renderNow works after transition finishes
+    this.lastRenderedState = null;
+    this.lastRenderedFrame = -1;
+
+    this.renderTransitionFrame();
+    this.scheduleTransitionTick();
+  }
+
+  private scheduleTransitionTick(): void {
+    this.transitionTimer = setTimeout(() => this.transitionTick(), TRANSITION_TICK_MS);
+  }
+
+  private transitionTick(): void {
+    this.transitionTimer = null;
+    if (!this.transitioning) return;
+
+    if (Date.now() - this.transitionStartTime >= TRANSITION_DURATION_MS) {
+      this.finishTransition();
+      return;
+    }
+
+    this.renderTransitionFrame();
+    this.scheduleTransitionTick();
+  }
+
+  private finishTransition(): void {
+    this.transitioning = false;
+    this.transitionFlipTimes = null;
+    this.lastRenderedState = null;
+    this.lastRenderedFrame = -1;
+    this.renderNow();
+
+    const expression = this.face.expressions[this.currentState] as Expression | undefined;
+    if (expression && expression.frames.length > 1) {
+      this.startAnimation(expression);
+    }
+  }
+
+  private stopTransition(): void {
+    this.transitioning = false;
+    if (this.transitionTimer !== null) {
+      clearTimeout(this.transitionTimer);
+      this.transitionTimer = null;
+    }
+    this.transitionFlipTimes = null;
+  }
+
+  private renderTransitionFrame(): void {
+    if (!this.stdoutDraining) return;
+
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+    if (cols !== this.cachedCols || rows !== this.cachedRows) {
+      // Terminal resized mid-transition — snap to new state.
+      this.finishTransition();
+      return;
+    }
+
+    const elapsed = Date.now() - this.transitionStartTime;
+    const flipTimes = this.transitionFlipTimes!;
+    const faceWidth = this.face.width;
+
+    const hOffset = Math.max(0, Math.floor((cols - faceWidth) / 2));
+    const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
+    const pad = ' '.repeat(hOffset);
+    const visibleArtWidth = Math.min(faceWidth, cols - hOffset);
+    const trailingPad = ' '.repeat(Math.max(0, cols - hOffset - visibleArtWidth));
+    const emptyLine = ' '.repeat(cols);
+    const maxArtRows = Math.max(0, rows - vOffset - 1);
+
+    const artRowCount = Math.min(
+      this.transitionOldArt.length,
+      this.transitionNewArt.length,
+      maxArtRows,
+    );
+
+    const lines: string[] = [];
+    lines.push(HIDE_CURSOR + CURSOR_HOME);
+
+    for (let i = 0; i < vOffset; i++) {
+      lines.push(emptyLine);
+    }
+
+    for (let r = 0; r < artRowCount; r++) {
+      // Build composite art string and color spans for this row.
+      let compositeArt = '';
+      const compositeSpans: ColorSpan[] = [];
+      let currentRole: ColorRole | null = null;
+      let spanStart = 0;
+
+      for (let c = 0; c < visibleArtWidth; c++) {
+        const flipped = elapsed >= flipTimes[r * faceWidth + c];
+        const ch = flipped
+          ? (this.transitionNewArt[r]?.[c] ?? ' ')
+          : (this.transitionOldArt[r]?.[c] ?? ' ');
+        const role = flipped
+          ? (this.transitionNewRoles[r]?.[c] ?? null)
+          : (this.transitionOldRoles[r]?.[c] ?? null);
+
+        if (role !== currentRole) {
+          if (currentRole !== null) {
+            compositeSpans.push({ row: r, col: spanStart, len: c - spanStart, role: currentRole });
+          }
+          currentRole = role;
+          spanStart = c;
+        }
+        compositeArt += ch;
+      }
+      if (currentRole !== null) {
+        compositeSpans.push({ row: r, col: spanStart, len: visibleArtWidth - spanStart, role: currentRole });
+      }
+
+      const colored = renderRow(compositeArt, compositeSpans, this.theme);
+      lines.push(pad + colored + trailingPad);
+    }
+
+    // Status line — show the incoming state name
+    const stateName = this.transitionNewState;
+    const statusPad = Math.max(0, Math.floor((cols - stateName.length) / 2));
+    const statusTrail = ' '.repeat(Math.max(0, cols - statusPad - stateName.length));
+    lines.push(' '.repeat(statusPad) + DIM_ON + stateName + DIM_OFF + statusTrail);
+
+    const usedRows = vOffset + artRowCount + 1;
+    for (let i = usedRows; i < rows; i++) {
+      lines.push(emptyLine);
+    }
+
+    this.stdoutDraining = process.stdout.write(Buffer.from(lines.join('\r\n')));
   }
 
   // ── Animation ───────────────────────────────────────────────────
