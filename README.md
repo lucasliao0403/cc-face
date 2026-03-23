@@ -19,7 +19,7 @@ claude-face
 
 **Terminal 2** — open the face renderer:
 ```bash
-claude-face --face-only
+claude-face -face
 ```
 
 ### Options
@@ -27,7 +27,7 @@ claude-face --face-only
 | Flag | Description |
 |---|---|
 | `--face <path>` | Load a custom face definition |
-| `--face-only` | Run only the face renderer |
+| `-face, -f` | Run only the face renderer |
 | `--theme dark\|light\|auto` | Color theme (default: `auto`) |
 | `--no-face` | Plain passthrough, no face server |
 | `--debug` | Print diagnostics before launching |
@@ -64,7 +64,7 @@ npm install
 npm run build
 npm test
 npx tsx bin/cli.ts              # run wrapper
-npx tsx bin/cli.ts --face-only  # run face renderer
+npx tsx bin/cli.ts -face        # run face renderer
 ```
 
 ## License

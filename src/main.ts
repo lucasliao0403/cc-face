@@ -153,7 +153,7 @@ export async function run(options: CliOptions): Promise<void> {
   const socketPath = getSocketPath();
   const server = new StateServer(socketPath);
   process.stderr.write(
-    `Face server listening. In another terminal run: claude-face --face-only\n`,
+    `Face server listening. In another terminal run: claude-face -face\n`,
   );
 
   // Spawn Claude PTY at full terminal size
