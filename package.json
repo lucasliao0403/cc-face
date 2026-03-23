@@ -1,6 +1,6 @@
 {
   "name": "claude-face",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Animated ASCII face for Claude Code — reacts to AI state in real-time",
   "type": "module",
   "bin": {
