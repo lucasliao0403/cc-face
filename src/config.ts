@@ -9,7 +9,7 @@ export const config = {
 
   // ── Transitions ─────────────────────────────────────────────────
   /** Total duration of the per-character flip transition (ms). */
-  transitionDurationMs: 200,
+  transitionDurationMs: 80,
   /** Render interval during a transition (~30 fps). */
   transitionTickMs: 33,
   /** Logistic steepness — higher = sharper sigmoid S-curve. */
