@@ -58,7 +58,7 @@
 +==++++=++-=+-.--::-=-=:--:--:-::===++=+=--==-++++=+++===--===+++=++=++-++-+++-++-++==+==-:=+==+==++
 ```
 
-Animated ASCII face for Claude Code — reacts to AI state in real-time.
+Animated ASCII face for Claude Code
 
 ## Install
 
@@ -68,7 +68,7 @@ npm i -g claude-face
 
 ## Usage
 
-Two terminals: Claude runs in one, the face renders in the other. They talk over a Unix socket.
+Run Claude Code in one terminal, and render the face in another.
 
 **Terminal 1** — launch Claude with the face server:
 ```bash
