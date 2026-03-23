@@ -6,10 +6,7 @@
       "Bash(git stash:*)",
       "Bash(npx vitest:*)",
       "Bash(git:*)",
-      "Bash(wc -l /Users/lucasliao/Documents/GitHub/cc-face/src/*.ts)",
-      "Bash(wc -l /Users/lucasliao/Documents/GitHub/cc-face/src/*.js)",
-      "Bash(wc -l /Users/lucasliao/Documents/GitHub/cc-face/*.ts)",
-      "Bash(wc -l /Users/lucasliao/Documents/GitHub/cc-face/*.js)"
+      "Bash(grep -l:*)"
     ]
   }
 }
