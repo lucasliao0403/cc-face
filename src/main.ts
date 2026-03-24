@@ -230,8 +230,6 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
   const cleanup = (): void => {
     renderer.destroy();
     client.close();
-    // Show cursor on exit
-    process.stdout.write('\x1b[?25h');
   };
 
   process.on('SIGINT', () => {

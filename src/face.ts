@@ -88,10 +88,13 @@ const EMPTY_SPANS: ColorSpan[] = [];
 // ── ANSI constants ──────────────────────────────────────────────────
 
 const HIDE_CURSOR = '\x1b[?25l';
+const SHOW_CURSOR = '\x1b[?25h';
 const CURSOR_HOME = '\x1b[H';
 const CLEAR_SCREEN = '\x1b[2J';
 const DIM_ON = '\x1b[2m';
 const DIM_OFF = '\x1b[0m';
+const ALT_SCREEN_ON = '\x1b[?1049h';
+const ALT_SCREEN_OFF = '\x1b[?1049l';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
@@ -151,6 +154,8 @@ export class FaceRenderer {
     process.stdout.on('drain', () => {
       this.stdoutDraining = true;
     });
+    // Enter alternate screen buffer — prevents scrollback accumulation
+    process.stdout.write(ALT_SCREEN_ON + HIDE_CURSOR);
     this.rebuildFrameCache();
   }
 
@@ -226,8 +231,9 @@ export class FaceRenderer {
         lines.push(statusContent);
 
         // Bottom padding (fill rest of screen to overwrite stale content)
+        // -1 because the escape-sequence element at lines[0] also produces a \r\n
         const usedRows = vOffset + artRowCount + 1;
-        for (let i = usedRows; i < rows; i++) {
+        for (let i = usedRows; i < rows - 1; i++) {
           lines.push(emptyLine);
         }
 
@@ -298,6 +304,8 @@ export class FaceRenderer {
   destroy(): void {
     this.stopAnimation();
     this.stopTransition();
+    // Leave alternate screen buffer and restore cursor
+    process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
   }
 
   // ── Transition ─────────────────────────────────────────────────
@@ -468,7 +476,7 @@ export class FaceRenderer {
     lines.push(' '.repeat(statusPad) + DIM_ON + stateName + DIM_OFF + statusTrail);
 
     const usedRows = vOffset + artRowCount + 1;
-    for (let i = usedRows; i < rows; i++) {
+    for (let i = usedRows; i < rows - 1; i++) {
       lines.push(emptyLine);
     }
 
