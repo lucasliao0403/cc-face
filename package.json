@@ -1,5 +1,5 @@
 {
-  "name": "claude-face",
+  "name": "cc-face",
   "version": "0.1.5",
   "description": "Animated ASCII face for Claude Code",
   "type": "module",
