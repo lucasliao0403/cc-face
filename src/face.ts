@@ -2,6 +2,7 @@ import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfi
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
 import { config } from './config.js';
+import { hasDecodedFrames, buildFace } from './loader.js';
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -171,6 +172,11 @@ export class FaceRenderer {
     this.cachedCols = cols;
     this.cachedRows = rows;
     this.frameCache.clear();
+
+    // Regenerate ASCII art at current terminal width if dynamic generation is available
+    if (hasDecodedFrames()) {
+      this.face = buildFace(cols);
+    }
 
     const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
     const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
