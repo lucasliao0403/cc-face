@@ -88,26 +88,37 @@ export async function initGenerator(): Promise<void> {
   }
 }
 
-/** Hard cap on face width to avoid enormous frames on ultra-wide terminals. */
-const MAX_FACE_WIDTH = 160;
+/**
+ * Terminal chars are ~2× taller than wide. Source images are square (960×960).
+ * ASCII height = width * ASPECT_RATIO_FACTOR (0.55). To make the face fill
+ * available height: maxWidth = availableRows / ASPECT_RATIO_FACTOR.
+ */
+const ASPECT_RATIO_FACTOR = 0.55;
 
 /**
  * Build a FaceDefinition at the given terminal dimensions.
  * Uses dynamic JPEG→ASCII if available, otherwise static .txt files.
- * Width is capped to avoid excessive rasterization work on wide terminals.
+ * The face targets a square appearance: width is derived from available height
+ * so the face fills vertically, then clamped to terminal width.
  */
 export function buildFace(terminalWidth: number, terminalRows?: number): FaceDefinition {
-  // Cap width so the face doesn't grow absurdly wide
-  const effectiveWidth = Math.min(terminalWidth, MAX_FACE_WIDTH);
+  // Reserve 2 rows for status line + padding
+  const availableRows = terminalRows ? Math.max(1, terminalRows - 2) : undefined;
 
-  // How many art rows are actually visible (reserve 2 for status + padding)
-  const maxRows = terminalRows ? Math.max(1, terminalRows - 2) : undefined;
+  // Derive width from height so the face appears square, then clamp to terminal width
+  let effectiveWidth: number;
+  if (availableRows !== undefined) {
+    const widthFromHeight = Math.floor(availableRows / ASPECT_RATIO_FACTOR);
+    effectiveWidth = Math.min(terminalWidth, widthFromHeight);
+  } else {
+    effectiveWidth = terminalWidth;
+  }
 
   const expressions: Record<string, Expression> = {};
 
   for (const name of ALL_EXPRESSIONS) {
     if (hasDecodedFrames()) {
-      const expr = generateAsciiFrames(name, effectiveWidth, maxRows);
+      const expr = generateAsciiFrames(name, effectiveWidth, availableRows);
       if (expr) {
         expressions[name] = expr;
         continue;
