@@ -178,9 +178,9 @@ export class FaceRenderer {
     this.cachedRows = rows;
     this.frameCache.clear();
 
-    // Regenerate ASCII art at current terminal width if dynamic generation is available
+    // Regenerate ASCII art at current terminal size if dynamic generation is available
     if (hasDecodedFrames()) {
-      this.face = buildFace(cols);
+      this.face = buildFace(cols, rows);
     }
 
     const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
@@ -398,6 +398,11 @@ export class FaceRenderer {
       this.transitionTimer = null;
     }
     this.transitionFlipTimes = null;
+    // Release transition art/role arrays to free memory immediately
+    this.transitionOldArt = [];
+    this.transitionNewArt = [];
+    this.transitionOldRoles = [];
+    this.transitionNewRoles = [];
   }
 
   private renderTransitionFrame(): void {
@@ -436,16 +441,16 @@ export class FaceRenderer {
       lines.push(emptyLine);
     }
 
+    const artBuf = new Array<string>(visibleArtWidth);
     for (let r = 0; r < artRowCount; r++) {
       // Build composite art string and color spans for this row.
-      let compositeArt = '';
       const compositeSpans: ColorSpan[] = [];
       let currentRole: ColorRole | null = null;
       let spanStart = 0;
 
       for (let c = 0; c < visibleArtWidth; c++) {
         const flipped = elapsed >= flipTimes[r * faceWidth + c];
-        const ch = flipped
+        artBuf[c] = flipped
           ? (this.transitionNewArt[r]?.[c] ?? ' ')
           : (this.transitionOldArt[r]?.[c] ?? ' ');
         const role = flipped
@@ -459,12 +464,12 @@ export class FaceRenderer {
           currentRole = role;
           spanStart = c;
         }
-        compositeArt += ch;
       }
       if (currentRole !== null) {
         compositeSpans.push({ row: r, col: spanStart, len: visibleArtWidth - spanStart, role: currentRole });
       }
 
+      const compositeArt = artBuf.join('');
       const colored = renderRow(compositeArt, compositeSpans, this.theme);
       lines.push(pad + colored + trailingPad);
     }

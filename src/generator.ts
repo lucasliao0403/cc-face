@@ -71,14 +71,15 @@ export async function decodeAllFrames(facesDir: string, expressionNames: string[
 /**
  * Generate ASCII frames for an expression at the given terminal width.
  * Uses cached decoded pixel data — no disk I/O.
+ * @param maxRows - optional cap on art height (e.g. visible rows in terminal)
  */
-export function generateAsciiFrames(expressionName: string, targetWidth: number): Expression | null {
+export function generateAsciiFrames(expressionName: string, targetWidth: number, maxRows?: number): Expression | null {
   if (!decodedExpressions) return null;
   const decoded = decodedExpressions.get(expressionName);
   if (!decoded) return null;
 
   const frames: Frame[] = decoded.frames.map(df => {
-    return rasterizeFrame(df, targetWidth);
+    return rasterizeFrame(df, targetWidth, maxRows);
   });
 
   return {
@@ -105,14 +106,19 @@ export function getDecodedExpressionNames(): string[] {
 
 // ── Internal ───────────────────────────────────────────────────────
 
-function rasterizeFrame(df: DecodedFrame, targetWidth: number): Frame {
+function rasterizeFrame(df: DecodedFrame, targetWidth: number, maxRows?: number): Frame {
   const { pixels, srcWidth, srcHeight } = df;
   const aspectRatio = srcHeight / srcWidth;
-  const targetHeight = Math.max(1, Math.floor(targetWidth * aspectRatio * ASPECT_RATIO_FACTOR));
+  let targetHeight = Math.max(1, Math.floor(targetWidth * aspectRatio * ASPECT_RATIO_FACTOR));
+
+  // Clamp to maxRows — avoids rasterizing rows that will be clipped by the terminal
+  if (maxRows !== undefined && maxRows > 0) {
+    targetHeight = Math.min(targetHeight, maxRows);
+  }
 
   const art: string[] = [];
+  const rowBuf = new Array<string>(targetWidth);
   for (let y = 0; y < targetHeight; y++) {
-    let row = '';
     for (let x = 0; x < targetWidth; x++) {
       // Map target (x,y) back to source pixel using nearest-neighbor
       const srcX = Math.min(Math.floor(x * srcWidth / targetWidth), srcWidth - 1);
@@ -120,9 +126,9 @@ function rasterizeFrame(df: DecodedFrame, targetWidth: number): Frame {
       const pixel = pixels[srcY * srcWidth + srcX];
       // Map 0-255 to ASCII character index (same formula as ascii_convert.py)
       const charIndex = Math.floor(pixel * (ASCII_CHARS.length - 1) / 255);
-      row += ASCII_CHARS[charIndex];
+      rowBuf[x] = ASCII_CHARS[charIndex];
     }
-    art.push(row);
+    art.push(rowBuf.join(''));
   }
 
   return { art, colors: [] };

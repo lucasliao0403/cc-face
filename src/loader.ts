@@ -88,16 +88,26 @@ export async function initGenerator(): Promise<void> {
   }
 }
 
+/** Hard cap on face width to avoid enormous frames on ultra-wide terminals. */
+const MAX_FACE_WIDTH = 160;
+
 /**
- * Build a FaceDefinition at the given terminal width.
+ * Build a FaceDefinition at the given terminal dimensions.
  * Uses dynamic JPEG→ASCII if available, otherwise static .txt files.
+ * Width is capped to avoid excessive rasterization work on wide terminals.
  */
-export function buildFace(terminalWidth: number): FaceDefinition {
+export function buildFace(terminalWidth: number, terminalRows?: number): FaceDefinition {
+  // Cap width so the face doesn't grow absurdly wide
+  const effectiveWidth = Math.min(terminalWidth, MAX_FACE_WIDTH);
+
+  // How many art rows are actually visible (reserve 2 for status + padding)
+  const maxRows = terminalRows ? Math.max(1, terminalRows - 2) : undefined;
+
   const expressions: Record<string, Expression> = {};
 
   for (const name of ALL_EXPRESSIONS) {
     if (hasDecodedFrames()) {
-      const expr = generateAsciiFrames(name, terminalWidth);
+      const expr = generateAsciiFrames(name, effectiveWidth, maxRows);
       if (expr) {
         expressions[name] = expr;
         continue;
