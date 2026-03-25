@@ -23,7 +23,24 @@ export function writeDiscovery(socketPath: string): void {
 
 export function readDiscovery(): string | null {
   try {
-    return fs.readFileSync(DISCOVERY_PATH, 'utf-8').trim() || null;
+    const socketPath = fs.readFileSync(DISCOVERY_PATH, 'utf-8').trim();
+    if (!socketPath) return null;
+
+    // Extract PID from socket path (cc-face-<pid>.sock) and check if alive
+    const match = socketPath.match(/cc-face-(\d+)\.sock$/);
+    if (match) {
+      const pid = Number(match[1]);
+      try {
+        process.kill(pid, 0);
+      } catch {
+        // PID is dead — clean up stale files
+        try { fs.unlinkSync(DISCOVERY_PATH); } catch { /* ignore */ }
+        try { fs.unlinkSync(socketPath); } catch { /* ignore */ }
+        return null;
+      }
+    }
+
+    return socketPath;
   } catch {
     return null;
   }

@@ -163,9 +163,16 @@ describe('Discovery file', () => {
   });
 
   it('writeDiscovery / readDiscovery round-trip', () => {
-    const sock = '/tmp/cc-face-12345.sock';
+    // Use current PID so the PID-alive check passes
+    const sock = `/tmp/cc-face-${process.pid}.sock`;
     writeDiscovery(sock);
     expect(readDiscovery()).toBe(sock);
+  });
+
+  it('readDiscovery returns null when PID is dead', () => {
+    // PID 99999999 is almost certainly not running
+    writeDiscovery('/tmp/cc-face-99999999.sock');
+    expect(readDiscovery()).toBeNull();
   });
 
   it('readDiscovery returns null when file missing', () => {
@@ -174,11 +181,13 @@ describe('Discovery file', () => {
   });
 
   it('clearDiscovery only removes if matching', () => {
-    writeDiscovery('/tmp/cc-face-111.sock');
-    clearDiscovery('/tmp/cc-face-222.sock'); // different — should not remove
-    expect(readDiscovery()).toBe('/tmp/cc-face-111.sock');
+    const sock1 = `/tmp/cc-face-${process.pid}.sock`;
+    const sock2 = `/tmp/cc-face-${process.pid + 1}.sock`;
+    writeDiscovery(sock1);
+    clearDiscovery(sock2); // different — should not remove
+    expect(readDiscovery()).toBe(sock1);
 
-    clearDiscovery('/tmp/cc-face-111.sock'); // matching — should remove
+    clearDiscovery(sock1); // matching — should remove
     expect(readDiscovery()).toBeNull();
   });
 });
