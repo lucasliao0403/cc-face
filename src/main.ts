@@ -212,7 +212,6 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
     ? options.socketPath
     : () => readDiscovery();
 
-  renderer.setState('idle');
   renderer.showMessage('Waiting for cc-face...');
 
   // Connect to wrapper's IPC server
