@@ -45,6 +45,10 @@ export class StateMachine {
   // typing transitions during the thinking cooldown window
   private lastThinkingMatchTime = 0;
 
+  // Suppress typing transitions until the user has pressed a key.
+  // Prevents Claude's startup banner from triggering the typing state.
+  private hasReceivedHumanInput = false;
+
   constructor(onStateChange: (event: StateEvent) => void) {
     this.onStateChange = onStateChange;
   }
@@ -59,6 +63,8 @@ export class StateMachine {
    * LISTENING_TIMEOUT_MS, transitions back to idle.
    */
   notifyHumanInput(): void {
+    this.hasReceivedHumanInput = true;
+
     // Don't override thinking/typing — Claude is actively doing something
     if (this.state === 'thinking' || this.state === 'typing') return;
 
@@ -147,6 +153,7 @@ export class StateMachine {
     // but it's short (1-2 chars per keystroke). MIN_PRINTABLE_LEN filters that.
     // Suppress if we recently saw a thinking pattern.
     if (this.state !== 'listening') {
+      if (!this.hasReceivedHumanInput) return;
       const inThinkingCooldown = Date.now() - this.lastThinkingMatchTime < THINKING_COOLDOWN_MS;
       if (inThinkingCooldown) return;
 

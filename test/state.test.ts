@@ -21,6 +21,8 @@ describe('StateMachine', () => {
   });
 
   it('transitions to typing on normal text', () => {
+    sm.notifyHumanInput();
+    vi.advanceTimersByTime(1100); // let listening timeout expire → idle
     sm.feed('Hello world');
     // Feed processing is sampled — advance past the sample interval (50ms)
     vi.advanceTimersByTime(60);
@@ -46,6 +48,8 @@ describe('StateMachine', () => {
   });
 
   it('transitions to idle after 500ms of no output', () => {
+    sm.notifyHumanInput();
+    vi.advanceTimersByTime(1100);
     sm.feed('Hello world');
     vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('typing');
@@ -55,6 +59,9 @@ describe('StateMachine', () => {
   });
 
   it('calls onStateChange callback with correct StateEvent', () => {
+    sm.notifyHumanInput();
+    vi.advanceTimersByTime(1100);
+    onChange.mockClear();
     sm.feed('Hello world');
 
     // Advance past sample interval (50ms) + debounce (100ms)
@@ -90,6 +97,8 @@ describe('StateMachine', () => {
   });
 
   it('listening does not override typing', () => {
+    sm.notifyHumanInput();
+    vi.advanceTimersByTime(1100);
     sm.feed('Hello world');
     vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('typing');
@@ -108,6 +117,8 @@ describe('StateMachine', () => {
   });
 
   it('destroy() cleans up timers', () => {
+    sm.notifyHumanInput();
+    vi.advanceTimersByTime(1100);
     sm.feed('Hello world');
     vi.advanceTimersByTime(60);
     expect(sm.getState()).toBe('typing');
@@ -122,5 +133,27 @@ describe('StateMachine', () => {
 
     // No further callbacks should have been invoked
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  // ── Startup suppression ────────────────────────────────────────────
+
+  it('suppresses typing before first human input', () => {
+    sm.feed('Welcome to Claude Code!');
+    vi.advanceTimersByTime(60);
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('allows typing after first human input', () => {
+    sm.notifyHumanInput();
+    vi.advanceTimersByTime(1100); // listening timeout → idle
+    sm.feed('Hello world');
+    vi.advanceTimersByTime(60);
+    expect(sm.getState()).toBe('typing');
+  });
+
+  it('allows thinking patterns before first human input', () => {
+    sm.feed('⠋');
+    vi.advanceTimersByTime(60);
+    expect(sm.getState()).toBe('thinking');
   });
 });
