@@ -78,22 +78,6 @@ function validateFace(face: FaceDefinition): void {
           `Expression "${key}", frame ${i}: must have an "art" array of strings.`,
         );
       }
-
-      if (frame.art.length !== face.height) {
-        throw new Error(
-          `Expression "${key}", frame ${i}: art has ${frame.art.length} rows ` +
-            `but face.height is ${face.height}.`,
-        );
-      }
-
-      for (let r = 0; r < frame.art.length; r++) {
-        if (frame.art[r].length !== face.width) {
-          throw new Error(
-            `Expression "${key}", frame ${i}, row ${r}: length is ` +
-              `${frame.art[r].length} but face.width is ${face.width}.`,
-          );
-        }
-      }
     }
   }
 }
@@ -246,8 +230,6 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
   const cleanup = (): void => {
     renderer.destroy();
     client.close();
-    // Show cursor on exit
-    process.stdout.write('\x1b[?25h');
   };
 
   process.on('SIGINT', () => {

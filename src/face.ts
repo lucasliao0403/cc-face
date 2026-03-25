@@ -2,6 +2,7 @@ import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfi
 import { ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
 import { config } from './config.js';
+import { hasDecodedFrames, buildFace } from './loader.js';
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -87,10 +88,13 @@ const EMPTY_SPANS: ColorSpan[] = [];
 // ── ANSI constants ──────────────────────────────────────────────────
 
 const HIDE_CURSOR = '\x1b[?25l';
+const SHOW_CURSOR = '\x1b[?25h';
 const CURSOR_HOME = '\x1b[H';
 const CLEAR_SCREEN = '\x1b[2J';
 const DIM_ON = '\x1b[2m';
 const DIM_OFF = '\x1b[0m';
+const ALT_SCREEN_ON = '\x1b[?1049h';
+const ALT_SCREEN_OFF = '\x1b[?1049l';
 
 // ── FaceRenderer ────────────────────────────────────────────────────
 
@@ -150,6 +154,8 @@ export class FaceRenderer {
     process.stdout.on('drain', () => {
       this.stdoutDraining = true;
     });
+    // Enter alternate screen buffer — prevents scrollback accumulation
+    process.stdout.write(ALT_SCREEN_ON + HIDE_CURSOR);
     this.rebuildFrameCache();
   }
 
@@ -171,6 +177,11 @@ export class FaceRenderer {
     this.cachedCols = cols;
     this.cachedRows = rows;
     this.frameCache.clear();
+
+    // Regenerate ASCII art at current terminal size if dynamic generation is available
+    if (hasDecodedFrames()) {
+      this.face = buildFace(cols, rows);
+    }
 
     const hOffset = Math.max(0, Math.floor((cols - this.face.width) / 2));
     const vOffset = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
@@ -220,8 +231,9 @@ export class FaceRenderer {
         lines.push(statusContent);
 
         // Bottom padding (fill rest of screen to overwrite stale content)
+        // -1 because the escape-sequence element at lines[0] also produces a \r\n
         const usedRows = vOffset + artRowCount + 1;
-        for (let i = usedRows; i < rows; i++) {
+        for (let i = usedRows; i < rows - 1; i++) {
           lines.push(emptyLine);
         }
 
@@ -292,6 +304,8 @@ export class FaceRenderer {
   destroy(): void {
     this.stopAnimation();
     this.stopTransition();
+    // Leave alternate screen buffer and restore cursor
+    process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
   }
 
   // ── Transition ─────────────────────────────────────────────────
@@ -384,6 +398,11 @@ export class FaceRenderer {
       this.transitionTimer = null;
     }
     this.transitionFlipTimes = null;
+    // Release transition art/role arrays to free memory immediately
+    this.transitionOldArt = [];
+    this.transitionNewArt = [];
+    this.transitionOldRoles = [];
+    this.transitionNewRoles = [];
   }
 
   private renderTransitionFrame(): void {
@@ -422,16 +441,16 @@ export class FaceRenderer {
       lines.push(emptyLine);
     }
 
+    const artBuf = new Array<string>(visibleArtWidth);
     for (let r = 0; r < artRowCount; r++) {
       // Build composite art string and color spans for this row.
-      let compositeArt = '';
       const compositeSpans: ColorSpan[] = [];
       let currentRole: ColorRole | null = null;
       let spanStart = 0;
 
       for (let c = 0; c < visibleArtWidth; c++) {
         const flipped = elapsed >= flipTimes[r * faceWidth + c];
-        const ch = flipped
+        artBuf[c] = flipped
           ? (this.transitionNewArt[r]?.[c] ?? ' ')
           : (this.transitionOldArt[r]?.[c] ?? ' ');
         const role = flipped
@@ -445,12 +464,12 @@ export class FaceRenderer {
           currentRole = role;
           spanStart = c;
         }
-        compositeArt += ch;
       }
       if (currentRole !== null) {
         compositeSpans.push({ row: r, col: spanStart, len: visibleArtWidth - spanStart, role: currentRole });
       }
 
+      const compositeArt = artBuf.join('');
       const colored = renderRow(compositeArt, compositeSpans, this.theme);
       lines.push(pad + colored + trailingPad);
     }
@@ -462,7 +481,7 @@ export class FaceRenderer {
     lines.push(' '.repeat(statusPad) + DIM_ON + stateName + DIM_OFF + statusTrail);
 
     const usedRows = vOffset + artRowCount + 1;
-    for (let i = usedRows; i < rows; i++) {
+    for (let i = usedRows; i < rows - 1; i++) {
       lines.push(emptyLine);
     }
 

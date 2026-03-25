@@ -2,6 +2,8 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FaceDefinition, FaceState, Expression, AnimationConfig } from './types.js';
+import { decodeAllFrames, generateAsciiFrames, hasDecodedFrames } from './generator.js';
+export { hasDecodedFrames };
 
 // ── Locate faces/ directory ──────────────────────────────────────────
 
@@ -19,35 +21,34 @@ function findProjectRoot(): string {
 
 const FACES_DIR = join(findProjectRoot(), 'faces');
 
-// ── Parser ───────────────────────────────────────────────────────────
+// ── Expression names ─────────────────────────────────────────────────
 
-/**
- * Load an expression from a folder: faces/{name}/
- *
- * Reads config.json for animation config, then loads all .txt files
- * sorted numerically as individual frames.
- */
-function loadExpression(name: string): Expression {
-  const dir = join(FACES_DIR, name);
+const ALL_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking', 'listening'];
 
-  // Read animation config
-  const configPath = join(dir, 'config.json');
+// ── Static .txt loader (fallback) ────────────────────────────────────
+
+function loadExpressionFromTxt(name: string): Expression {
+  // Look in faces/{name}/ascii/ for .txt files, fall back to faces/{name}/
+  let dir = join(FACES_DIR, name, 'ascii');
+  if (!existsSync(dir)) {
+    dir = join(FACES_DIR, name);
+  }
+
+  const configPath = join(FACES_DIR, name, 'config.json');
   const configRaw = readFileSync(configPath, 'utf-8');
   const config: AnimationConfig = JSON.parse(configRaw);
 
-  // Scan for .txt frame files, sort numerically
   const files = readdirSync(dir)
     .filter((f) => f.endsWith('.txt'))
     .sort((a, b) => parseInt(a) - parseInt(b));
 
   if (files.length === 0) {
-    throw new Error(`Expression "${name}" has no frame .txt files`);
+    throw new Error(`Expression "${name}" has no frame .txt files in ${dir}`);
   }
 
   const frames = files.map((file) => {
     const raw = readFileSync(join(dir, file), 'utf-8');
     const lines = raw.split('\n');
-    // Trim trailing empty line (from trailing newline in file)
     while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
     while (lines.length > 0 && lines[0].trim() === '') lines.shift();
     return lines;
@@ -57,7 +58,6 @@ function loadExpression(name: string): Expression {
     throw new Error(`Expression "${name}" frame 01.txt is empty`);
   }
 
-  // Infer width from longest line across all frames
   let maxWidth = 0;
   for (const lines of frames) {
     for (const line of lines) {
@@ -65,7 +65,6 @@ function loadExpression(name: string): Expression {
     }
   }
 
-  // Pad all lines to maxWidth and build Frame objects
   const expressionFrames = frames.map((lines) => ({
     art: lines.map((line) =>
       line.length >= maxWidth ? line.slice(0, maxWidth) : line + ' '.repeat(maxWidth - line.length),
@@ -73,33 +72,71 @@ function loadExpression(name: string): Expression {
     colors: [] as import('./types.js').ColorSpan[],
   }));
 
-  return {
-    name,
-    frames: expressionFrames,
-    config,
-  };
+  return { name, frames: expressionFrames, config };
 }
 
-// ── Build FaceDefinition ─────────────────────────────────────────────
+// ── Dynamic generator ────────────────────────────────────────────────
 
-const ALL_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking', 'listening'];
+/**
+ * Decode all JPEGs at startup. Call once before loadDefaultFace/regenerateExpressions.
+ */
+export async function initGenerator(): Promise<void> {
+  try {
+    await decodeAllFrames(FACES_DIR, ALL_EXPRESSIONS);
+  } catch {
+    // sharp unavailable or JPEGs missing — will fall back to .txt files
+  }
+}
 
-export function loadDefaultFace(): FaceDefinition {
+/**
+ * Terminal chars are ~2× taller than wide. Source images are square (960×960).
+ * ASCII height = width * ASPECT_RATIO_FACTOR (0.55). To make the face fill
+ * available height: maxWidth = availableRows / ASPECT_RATIO_FACTOR.
+ */
+const ASPECT_RATIO_FACTOR = 0.55;
+
+/**
+ * Build a FaceDefinition at the given terminal dimensions.
+ * Uses dynamic JPEG→ASCII if available, otherwise static .txt files.
+ * The face targets a square appearance: width is derived from available height
+ * so the face fills vertically, then clamped to terminal width.
+ */
+export function buildFace(terminalWidth: number, terminalRows?: number): FaceDefinition {
+  // Reserve 2 rows for status line + padding
+  const availableRows = terminalRows ? Math.max(1, terminalRows - 2) : undefined;
+
+  // Derive width from height so the face appears square, then clamp to terminal width
+  let effectiveWidth: number;
+  if (availableRows !== undefined) {
+    const widthFromHeight = Math.floor(availableRows / ASPECT_RATIO_FACTOR);
+    effectiveWidth = Math.min(terminalWidth, widthFromHeight);
+  } else {
+    effectiveWidth = terminalWidth;
+  }
+
   const expressions: Record<string, Expression> = {};
 
   for (const name of ALL_EXPRESSIONS) {
-    expressions[name] = loadExpression(name);
+    if (hasDecodedFrames()) {
+      const expr = generateAsciiFrames(name, effectiveWidth, availableRows);
+      if (expr) {
+        expressions[name] = expr;
+        continue;
+      }
+    }
+    // Fallback to static .txt files
+    expressions[name] = loadExpressionFromTxt(name);
   }
 
-  // Dimensions from idle (the reference expression)
   const idleFrame = expressions['idle'].frames[0];
   const height = idleFrame.art.length;
   const width = idleFrame.art[0].length;
 
-  return {
-    name: 'default',
-    width,
-    height,
-    expressions,
-  };
+  return { name: 'default', width, height, expressions };
+}
+
+// ── Legacy API (kept for compatibility) ──────────────────────────────
+
+export function loadDefaultFace(): FaceDefinition {
+  return buildFace(100);
 }
