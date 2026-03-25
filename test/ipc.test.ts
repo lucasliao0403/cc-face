@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { StateServer, StateClient } from '../src/ipc.js';
+import { StateServer, StateClient, writeDiscovery, readDiscovery, clearDiscovery } from '../src/ipc.js';
 import * as os from 'node:os';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 
@@ -125,5 +126,59 @@ describe('IPC StateServer / StateClient', () => {
     await wait(50);
 
     expect(shutdownReceived).toBe(true);
+  });
+
+  it('client with resolver connects when socket becomes available', async () => {
+    const sock = tmpSocket();
+    let sockPath: string | null = null;
+
+    const received: string[] = [];
+    const client = new StateClient(() => sockPath, (state) => received.push(state));
+    clients.push(client);
+
+    // Resolver returns null — client retries without connecting
+    await wait(200);
+    expect(received).toHaveLength(0);
+
+    // Now start server and point resolver to it
+    const server = new StateServer(sock);
+    servers.push(server);
+    sockPath = sock;
+
+    // Wait for retry + connection
+    await wait(1500);
+
+    server.broadcast('typing');
+    await wait(50);
+
+    expect(received).toContain('typing');
+  });
+});
+
+describe('Discovery file', () => {
+  const discoveryPath = `${os.tmpdir()}/cc-face.active`;
+
+  afterEach(() => {
+    try { fs.unlinkSync(discoveryPath); } catch { /* ignore */ }
+  });
+
+  it('writeDiscovery / readDiscovery round-trip', () => {
+    const sock = '/tmp/cc-face-12345.sock';
+    writeDiscovery(sock);
+    expect(readDiscovery()).toBe(sock);
+  });
+
+  it('readDiscovery returns null when file missing', () => {
+    try { fs.unlinkSync(discoveryPath); } catch { /* ignore */ }
+    expect(readDiscovery()).toBeNull();
+  });
+
+  it('clearDiscovery only removes if matching', () => {
+    writeDiscovery('/tmp/cc-face-111.sock');
+    clearDiscovery('/tmp/cc-face-222.sock'); // different — should not remove
+    expect(readDiscovery()).toBe('/tmp/cc-face-111.sock');
+
+    clearDiscovery('/tmp/cc-face-111.sock'); // matching — should remove
+    expect(readDiscovery()).toBeNull();
   });
 });
