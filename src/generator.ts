@@ -104,6 +104,10 @@ export function getDecodedExpressionNames(): string[] {
   return Array.from(decodedExpressions.keys());
 }
 
+// Quantization level boundaries — precomputed for the ASCII gradient length
+const NUM_LEVELS = ASCII_CHARS.length;  // 10
+const LEVEL_STEP = 255 / (NUM_LEVELS - 1);  // ~28.33
+
 // ── Internal ───────────────────────────────────────────────────────
 
 function rasterizeFrame(df: DecodedFrame, targetWidth: number, maxRows?: number): Frame {
@@ -116,16 +120,40 @@ function rasterizeFrame(df: DecodedFrame, targetWidth: number, maxRows?: number)
     targetHeight = Math.min(targetHeight, maxRows);
   }
 
+  // Downsample source pixels into a float buffer at target resolution,
+  // then apply Floyd-Steinberg dithering in-place before quantizing.
+  const buf = new Float32Array(targetWidth * targetHeight);
+  for (let y = 0; y < targetHeight; y++) {
+    for (let x = 0; x < targetWidth; x++) {
+      const srcX = Math.min(Math.floor(x * srcWidth / targetWidth), srcWidth - 1);
+      const srcY = Math.min(Math.floor(y * srcHeight / targetHeight), srcHeight - 1);
+      buf[y * targetWidth + x] = pixels[srcY * srcWidth + srcX];
+    }
+  }
+
+  // Floyd-Steinberg dithering: distribute quantization error to neighbors
   const art: string[] = [];
   const rowBuf = new Array<string>(targetWidth);
   for (let y = 0; y < targetHeight; y++) {
     for (let x = 0; x < targetWidth; x++) {
-      // Map target (x,y) back to source pixel using nearest-neighbor
-      const srcX = Math.min(Math.floor(x * srcWidth / targetWidth), srcWidth - 1);
-      const srcY = Math.min(Math.floor(y * srcHeight / targetHeight), srcHeight - 1);
-      const pixel = pixels[srcY * srcWidth + srcX];
-      // Map 0-255 to ASCII character index (same formula as ascii_convert.py)
-      const charIndex = Math.floor(pixel * (ASCII_CHARS.length - 1) / 255);
+      const idx = y * targetWidth + x;
+      const oldVal = buf[idx];
+      // Quantize to nearest ASCII level
+      const charIndex = Math.max(0, Math.min(NUM_LEVELS - 1, Math.round(oldVal / LEVEL_STEP)));
+      const newVal = charIndex * LEVEL_STEP;
+      const error = oldVal - newVal;
+
+      // Distribute error to unvisited neighbors
+      if (x + 1 < targetWidth)
+        buf[idx + 1] += error * 7 / 16;
+      if (y + 1 < targetHeight) {
+        if (x - 1 >= 0)
+          buf[idx + targetWidth - 1] += error * 3 / 16;
+        buf[idx + targetWidth] += error * 5 / 16;
+        if (x + 1 < targetWidth)
+          buf[idx + targetWidth + 1] += error * 1 / 16;
+      }
+
       rowBuf[x] = ASCII_CHARS[charIndex];
     }
     art.push(rowBuf.join(''));
