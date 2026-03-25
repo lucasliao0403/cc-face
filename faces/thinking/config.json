@@ -1,5 +1,5 @@
 {
-  "loopDuration": 2000,
-  "reverse": false,
+  "loopDuration": 4000,
+  "reverse": true,
   "gap": 0
 }

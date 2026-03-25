@@ -6,7 +6,8 @@
       "Bash(git stash:*)",
       "Bash(npx vitest:*)",
       "Bash(git:*)",
-      "Bash(grep -l:*)"
+      "Bash(grep -l:*)",
+      "Bash(npm whoami:*)"
     ]
   }
 }
