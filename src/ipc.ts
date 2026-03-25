@@ -8,7 +8,7 @@ import { config } from './config.js';
 
 export function getSocketPath(): string {
   const tmpdir = os.tmpdir();
-  return `${tmpdir}/cc-face.sock`;
+  return `${tmpdir}/cc-face-${process.pid}.sock`;
 }
 
 // ── Server (wrapper process — terminal 1) ───────────────────────────
@@ -49,6 +49,18 @@ export class StateServer {
     }
   }
 
+  broadcastShutdown(): void {
+    const msg: IpcStateMessage = { state: 'idle', ts: Date.now(), shutdown: true };
+    const line = JSON.stringify(msg) + '\n';
+    for (const socket of this.clients) {
+      try {
+        socket.write(line);
+      } catch {
+        this.clients.delete(socket);
+      }
+    }
+  }
+
   close(): void {
     for (const socket of this.clients) {
       try {
@@ -75,6 +87,7 @@ export class StateClient {
   private onState: (state: FaceState) => void;
   private onDisconnect?: () => void;
   private onConnect?: () => void;
+  private onShutdown?: () => void;
   private buffer = '';
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
@@ -82,12 +95,13 @@ export class StateClient {
   constructor(
     socketPath: string,
     onState: (state: FaceState) => void,
-    opts?: { onDisconnect?: () => void; onConnect?: () => void },
+    opts?: { onDisconnect?: () => void; onConnect?: () => void; onShutdown?: () => void },
   ) {
     this.socketPath = socketPath;
     this.onState = onState;
     this.onDisconnect = opts?.onDisconnect;
     this.onConnect = opts?.onConnect;
+    this.onShutdown = opts?.onShutdown;
     this.connect();
   }
 
@@ -110,6 +124,10 @@ export class StateClient {
         if (!line) continue;
         try {
           const msg = JSON.parse(line) as IpcStateMessage;
+          if (msg.shutdown) {
+            this.onShutdown?.();
+            return;
+          }
           this.onState(msg.state);
         } catch {
           // malformed JSON — skip

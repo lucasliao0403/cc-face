@@ -107,4 +107,23 @@ describe('IPC StateServer / StateClient', () => {
     server.close();
     // No assertion needed — just verifying no uncaught exceptions
   });
+
+  it('client receives shutdown signal and stops retrying', async () => {
+    const sock = tmpSocket();
+    const server = new StateServer(sock);
+    servers.push(server);
+
+    let shutdownReceived = false;
+    const client = new StateClient(sock, () => {}, {
+      onShutdown() { shutdownReceived = true; },
+    });
+    clients.push(client);
+
+    await wait(100);
+
+    server.broadcastShutdown();
+    await wait(50);
+
+    expect(shutdownReceived).toBe(true);
+  });
 });

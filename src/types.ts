@@ -65,12 +65,14 @@ export interface ThemeColors {
 export interface IpcStateMessage {
   state: FaceState;
   ts: number;
+  shutdown?: boolean;
 }
 
 // ── CLI Types ────────────────────────────────────────────────────────
 
 export interface CliOptions {
   facePath?: string;
+  socketPath?: string;
   theme: ThemeMode;
   noFace: boolean;
   faceOnly: boolean;

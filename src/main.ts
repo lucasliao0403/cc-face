@@ -137,7 +137,7 @@ export async function run(options: CliOptions): Promise<void> {
   const socketPath = getSocketPath();
   const server = new StateServer(socketPath);
   process.stderr.write(
-    `Face server listening. In another terminal run: cc-face -face\n`,
+    `Face server listening. In another terminal run: cc-face -face --sock ${socketPath}\n`,
   );
 
   // Spawn Claude PTY at full terminal size
@@ -174,6 +174,7 @@ export async function run(options: CliOptions): Promise<void> {
   // Cleanup
   const cleanup = (): void => {
     stateMachine.destroy();
+    server.broadcastShutdown();
     server.close();
     try {
       process.stdin.setRawMode(false);
@@ -204,7 +205,7 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
   const face = await loadFace(options.facePath);
   const theme = getTheme(options.theme);
   const renderer = new FaceRenderer(face, theme);
-  const socketPath = getSocketPath();
+  const socketPath = options.socketPath ?? getSocketPath();
 
   renderer.setState('idle');
   renderer.showMessage('Waiting for cc-face...');
@@ -218,6 +219,11 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
     },
     onConnect() {
       renderer.setState('idle');
+    },
+    onShutdown() {
+      renderer.destroy();
+      client.close();
+      process.exit(0);
     },
   });
 
