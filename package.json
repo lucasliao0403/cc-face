@@ -8,7 +8,8 @@
   },
   "files": [
     "dist",
-    "faces"
+    "faces/*/ascii/**",
+    "faces/*/config.json"
   ],
   "scripts": {
     "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || true",
