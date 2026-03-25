@@ -45,6 +45,21 @@ function parseArgs(argv: string[]): CliOptions {
       continue;
     }
 
+    if (arg === '--sock') {
+      i++;
+      if (i >= args.length) {
+        console.error('Error: --sock requires a socket path argument.');
+        process.exit(1);
+      }
+      options.socketPath = args[i];
+      continue;
+    }
+
+    if (arg.startsWith('--sock=')) {
+      options.socketPath = arg.slice('--sock='.length);
+      continue;
+    }
+
     if (arg === '--face') {
       i++;
       if (i >= args.length) {
@@ -102,6 +117,7 @@ Usage: cc-face [options]
 Options:
   --face <path>          Load a custom face definition
   -face, -f              Run only the face renderer (connect to running wrapper)
+  --sock <path>          Socket path to connect to (used with -face)
   --theme dark|light|auto  Color theme (default: auto)
   --no-face              Run Claude without the face overlay
   --debug                Print diagnostic info before launching

@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { StateServer, StateClient } from '../src/ipc.js';
+import { StateServer, StateClient, writeDiscovery, readDiscovery, clearDiscovery } from '../src/ipc.js';
 import * as os from 'node:os';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 
@@ -106,5 +107,87 @@ describe('IPC StateServer / StateClient', () => {
     client.close();
     server.close();
     // No assertion needed — just verifying no uncaught exceptions
+  });
+
+  it('client receives shutdown signal and stops retrying', async () => {
+    const sock = tmpSocket();
+    const server = new StateServer(sock);
+    servers.push(server);
+
+    let shutdownReceived = false;
+    const client = new StateClient(sock, () => {}, {
+      onShutdown() { shutdownReceived = true; },
+    });
+    clients.push(client);
+
+    await wait(100);
+
+    server.broadcastShutdown();
+    await wait(50);
+
+    expect(shutdownReceived).toBe(true);
+  });
+
+  it('client with resolver connects when socket becomes available', async () => {
+    const sock = tmpSocket();
+    let sockPath: string | null = null;
+
+    const received: string[] = [];
+    const client = new StateClient(() => sockPath, (state) => received.push(state));
+    clients.push(client);
+
+    // Resolver returns null — client retries without connecting
+    await wait(200);
+    expect(received).toHaveLength(0);
+
+    // Now start server and point resolver to it
+    const server = new StateServer(sock);
+    servers.push(server);
+    sockPath = sock;
+
+    // Wait for retry + connection
+    await wait(1500);
+
+    server.broadcast('typing');
+    await wait(50);
+
+    expect(received).toContain('typing');
+  });
+});
+
+describe('Discovery file', () => {
+  const discoveryPath = `${os.tmpdir()}/cc-face.active`;
+
+  afterEach(() => {
+    try { fs.unlinkSync(discoveryPath); } catch { /* ignore */ }
+  });
+
+  it('writeDiscovery / readDiscovery round-trip', () => {
+    // Use current PID so the PID-alive check passes
+    const sock = `/tmp/cc-face-${process.pid}.sock`;
+    writeDiscovery(sock);
+    expect(readDiscovery()).toBe(sock);
+  });
+
+  it('readDiscovery returns null when PID is dead', () => {
+    // PID 99999999 is almost certainly not running
+    writeDiscovery('/tmp/cc-face-99999999.sock');
+    expect(readDiscovery()).toBeNull();
+  });
+
+  it('readDiscovery returns null when file missing', () => {
+    try { fs.unlinkSync(discoveryPath); } catch { /* ignore */ }
+    expect(readDiscovery()).toBeNull();
+  });
+
+  it('clearDiscovery only removes if matching', () => {
+    const sock1 = `/tmp/cc-face-${process.pid}.sock`;
+    const sock2 = `/tmp/cc-face-${process.pid + 1}.sock`;
+    writeDiscovery(sock1);
+    clearDiscovery(sock2); // different — should not remove
+    expect(readDiscovery()).toBe(sock1);
+
+    clearDiscovery(sock1); // matching — should remove
+    expect(readDiscovery()).toBeNull();
   });
 });

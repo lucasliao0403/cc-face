@@ -4,7 +4,7 @@ import { StateMachine } from './state.js';
 import { FaceRenderer } from './face.js';
 import { getTheme } from './theme.js';
 import { defaultFace } from './frames.js';
-import { StateServer, StateClient, getSocketPath } from './ipc.js';
+import { StateServer, StateClient, getSocketPath, writeDiscovery, readDiscovery, clearDiscovery } from './ipc.js';
 
 // ── Required expression keys ────────────────────────────────────────
 
@@ -136,6 +136,7 @@ export async function run(options: CliOptions): Promise<void> {
   // Start IPC server
   const socketPath = getSocketPath();
   const server = new StateServer(socketPath);
+  writeDiscovery(socketPath);
   process.stderr.write(
     `Face server listening. In another terminal run: cc-face -face\n`,
   );
@@ -174,6 +175,8 @@ export async function run(options: CliOptions): Promise<void> {
   // Cleanup
   const cleanup = (): void => {
     stateMachine.destroy();
+    server.broadcastShutdown();
+    clearDiscovery(socketPath);
     server.close();
     try {
       process.stdin.setRawMode(false);
@@ -204,13 +207,15 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
   const face = await loadFace(options.facePath);
   const theme = getTheme(options.theme);
   const renderer = new FaceRenderer(face, theme);
-  const socketPath = getSocketPath();
+  // If --sock given, use it directly. Otherwise, discover via the active file.
+  const socketPathOrResolver: string | (() => string | null) = options.socketPath
+    ? options.socketPath
+    : () => readDiscovery();
 
-  renderer.setState('idle');
   renderer.showMessage('Waiting for cc-face...');
 
   // Connect to wrapper's IPC server
-  const client = new StateClient(socketPath, (state) => {
+  const client = new StateClient(socketPathOrResolver, (state) => {
     renderer.setState(state as FaceState);
   }, {
     onDisconnect() {
@@ -218,6 +223,11 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
     },
     onConnect() {
       renderer.setState('idle');
+    },
+    onShutdown() {
+      renderer.destroy();
+      client.close();
+      process.exit(0);
     },
   });
 

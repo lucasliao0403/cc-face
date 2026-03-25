@@ -290,6 +290,10 @@ export class FaceRenderer {
   }
 
   showMessage(msg: string): void {
+    // Stop any running animation/transition so they don't overwrite the message
+    this.stopAnimation();
+    this.stopTransition();
+
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
     const hOffset = Math.max(0, Math.floor((cols - msg.length) / 2));
