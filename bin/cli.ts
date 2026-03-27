@@ -9,7 +9,7 @@ function parseArgs(argv: string[]): CliOptions {
   const options: CliOptions = {
     theme: 'auto',
     noFace: false,
-    faceOnly: false,
+    displayOnly: false,
     debug: false,
     help: false,
     version: false,
@@ -35,8 +35,8 @@ function parseArgs(argv: string[]): CliOptions {
       continue;
     }
 
-    if (arg === '-face' || arg === '-f') {
-      options.faceOnly = true;
+    if (arg === '-display' || arg === '-f') {
+      options.displayOnly = true;
       continue;
     }
 
@@ -116,8 +116,8 @@ Usage: cc-face [options]
 
 Options:
   --face <path>          Load a custom face definition
-  -face, -f              Run only the face renderer (connect to running wrapper)
-  --sock <path>          Socket path to connect to (used with -face)
+  -display, -f           Run only the face renderer (connect to running wrapper)
+  --sock <path>          Socket path to connect to (used with -display)
   --theme dark|light|auto  Color theme (default: auto)
   --no-face              Run Claude without the face overlay
   --debug                Print diagnostic info before launching

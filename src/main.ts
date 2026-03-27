@@ -3,7 +3,7 @@ import { spawnClaude } from './pty.js';
 import { StateMachine } from './state.js';
 import { FaceRenderer } from './face.js';
 import { getTheme } from './theme.js';
-import { defaultFace } from './frames.js';
+import { initGenerator, buildFace } from './frames.js';
 import { StateServer, StateClient, getSocketPath, writeDiscovery, readDiscovery, clearDiscovery } from './ipc.js';
 
 // ── Required expression keys ────────────────────────────────────────
@@ -98,14 +98,18 @@ async function loadFace(facePath?: string): Promise<FaceDefinition> {
       throw err;
     }
   }
-  return defaultFace;
+  const cols = process.stdout.columns ?? 80;
+  const rows = process.stdout.rows ?? 24;
+  return buildFace(cols, rows);
 }
 
 // ── Main entry point ────────────────────────────────────────────────
 
 export async function run(options: CliOptions): Promise<void> {
+  await initGenerator();
+
   // ── Face-only mode ──────────────────────────────────────────────
-  if (options.faceOnly) {
+  if (options.displayOnly) {
     return runFaceOnly(options);
   }
 
@@ -138,7 +142,7 @@ export async function run(options: CliOptions): Promise<void> {
   const server = new StateServer(socketPath);
   writeDiscovery(socketPath);
   process.stderr.write(
-    `Face server listening. In another terminal run: cc-face -face\n`,
+    `Face server listening. In another terminal run: cc-face -display\n`,
   );
 
   // Spawn Claude PTY at full terminal size
@@ -172,8 +176,11 @@ export async function run(options: CliOptions): Promise<void> {
     pty.resize(newCols, newRows);
   });
 
-  // Cleanup
+  // Cleanup (guarded against double invocation from concurrent signals)
+  let cleaned = false;
   const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
     stateMachine.destroy();
     server.broadcastShutdown();
     clearDiscovery(socketPath);
@@ -236,8 +243,11 @@ async function runFaceOnly(options: CliOptions): Promise<void> {
     renderer.invalidateCache();
   });
 
-  // Cleanup
+  // Cleanup (guarded against double invocation from concurrent signals)
+  let cleaned = false;
   const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
     renderer.destroy();
     client.close();
   };

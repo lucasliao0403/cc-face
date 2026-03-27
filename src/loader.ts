@@ -134,9 +134,3 @@ export function buildFace(terminalWidth: number, terminalRows?: number): FaceDef
 
   return { name: 'default', width, height, expressions };
 }
-
-// ── Legacy API (kept for compatibility) ──────────────────────────────
-
-export function loadDefaultFace(): FaceDefinition {
-  return buildFace(100);
-}

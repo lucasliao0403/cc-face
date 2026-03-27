@@ -75,7 +75,7 @@ export interface CliOptions {
   socketPath?: string;
   theme: ThemeMode;
   noFace: boolean;
-  faceOnly: boolean;
+  displayOnly: boolean;
   debug: boolean;
   help: boolean;
   version: boolean;
