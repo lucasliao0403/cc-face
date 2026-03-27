@@ -10,9 +10,7 @@ npm i -g cc-face
 
 requires node.js >= 18 and [claude code](https://docs.anthropic.com/en/docs/claude-code) installed.
 
-## Usage
-
-Run Claude Code in one terminal, and render the face in another.
+## usage
 
 **Terminal 1** — launch claude code with the face server:
 ```bash
