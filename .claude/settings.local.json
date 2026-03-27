@@ -7,7 +7,8 @@
       "Bash(npx vitest:*)",
       "Bash(git:*)",
       "Bash(grep -l:*)",
-      "Bash(npm whoami:*)"
+      "Bash(npm whoami:*)",
+      "Bash(wc -l src/*.ts bin/*.ts)"
     ]
   }
 }
