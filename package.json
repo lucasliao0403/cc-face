@@ -20,6 +20,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "cc-face": "^0.1.7",
     "node-pty": "^1.0.0"
   },
   "optionalDependencies": {
