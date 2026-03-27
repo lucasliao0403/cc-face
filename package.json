@@ -9,6 +9,7 @@
   "files": [
     "dist",
     "faces/*/fallback/**",
+    "faces/*/img/**",
     "faces/*/config.json"
   ],
   "scripts": {
@@ -20,9 +21,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "node-pty": "^1.0.0"
-  },
-  "optionalDependencies": {
+    "node-pty": "^1.0.0",
     "sharp": "^0.34.5"
   },
   "devDependencies": {
