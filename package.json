@@ -8,7 +8,6 @@
   },
   "files": [
     "dist",
-    "faces/*/fallback/**",
     "faces/*/img/**",
     "faces/*/config.json"
   ],
@@ -21,10 +20,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "cc-face": "^0.1.7",
-    "node-pty": "^1.0.0"
-  },
-  "optionalDependencies": {
+    "node-pty": "^1.0.0",
     "sharp": "^0.34.5"
   },
   "devDependencies": {
