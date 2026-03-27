@@ -28,8 +28,8 @@ const ALL_EXPRESSIONS: FaceState[] = ['idle', 'typing', 'thinking', 'listening']
 // ── Static .txt loader (fallback) ────────────────────────────────────
 
 function loadExpressionFromTxt(name: string): Expression {
-  // Look in faces/{name}/ascii/ for .txt files, fall back to faces/{name}/
-  let dir = join(FACES_DIR, name, 'ascii');
+  // Look in faces/{name}/fallback/ for .txt files, fall back to faces/{name}/
+  let dir = join(FACES_DIR, name, 'fallback');
   if (!existsSync(dir)) {
     dir = join(FACES_DIR, name);
   }
