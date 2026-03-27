@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { initGenerator, buildFace } from '../src/frames.js';
+import { initGenerator, buildFace } from '../src/loader.js';
 import { FaceDefinition } from '../src/types.js';
 
 const REQUIRED_EXPRESSIONS = ['idle', 'typing', 'thinking', 'listening'];

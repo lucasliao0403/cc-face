@@ -96,14 +96,6 @@ export function hasDecodedFrames(): boolean {
   return decodedExpressions !== null && decodedExpressions.size > 0;
 }
 
-/**
- * Get the list of decoded expression names.
- */
-export function getDecodedExpressionNames(): string[] {
-  if (!decodedExpressions) return [];
-  return Array.from(decodedExpressions.keys());
-}
-
 // Quantization level boundaries — precomputed for the ASCII gradient length
 const NUM_LEVELS = ASCII_CHARS.length;  // 10
 const LEVEL_STEP = 255 / (NUM_LEVELS - 1);  // ~28.33

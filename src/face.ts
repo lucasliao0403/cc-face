@@ -1,5 +1,4 @@
-import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole } from './types.js';
-import { ThemeColors } from './types.js';
+import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole, ThemeColors } from './types.js';
 import { colorForRole } from './theme.js';
 import { config } from './config.js';
 import { hasDecodedFrames, buildFace } from './loader.js';

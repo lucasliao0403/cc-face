@@ -3,7 +3,7 @@ import { spawnClaude } from './pty.js';
 import { StateMachine } from './state.js';
 import { FaceRenderer } from './face.js';
 import { getTheme } from './theme.js';
-import { initGenerator, buildFace } from './frames.js';
+import { initGenerator, buildFace } from './loader.js';
 import { StateServer, StateClient, getSocketPath, writeDiscovery, readDiscovery, clearDiscovery } from './ipc.js';
 
 // ── Required expression keys ────────────────────────────────────────
