@@ -1,6 +1,6 @@
-# cc-face: Animated ASCII anime girl for Claude Code
+# cc-face: turn claude code into an anime girl
 
-An expressive ASCII face that reacts to Claude Code in real-time. It monitors Claude's activity and changes expression based on what Claude is doing — idle, listening, thinking, or typing.
+monitors claude code and changes expression based on what claude is doing.
 
 ## Install
 
@@ -8,13 +8,13 @@ An expressive ASCII face that reacts to Claude Code in real-time. It monitors Cl
 npm i -g cc-face
 ```
 
-Requires Node.js >= 18 and [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed.
+requires node.js >= 18 and [claude code](https://docs.anthropic.com/en/docs/claude-code) installed.
 
 ## Usage
 
 Run Claude Code in one terminal, and render the face in another.
 
-**Terminal 1** — launch Claude with the face server:
+**Terminal 1** — launch claude code with the face server:
 ```bash
 cc-face
 ```
@@ -24,14 +24,14 @@ cc-face
 cc-face -face
 ```
 
-The face automatically detects Claude's state:
+## how it works
 
-| Expression | Trigger |
-|---|---|
-| **Idle** | Claude is not active (relaxed blinking animation) |
-| **Listening** | You're typing a prompt |
-| **Thinking** | Claude is reasoning (spinner/thinking indicator detected) |
-| **Typing** | Claude is generating output |
+cc-face runs as two processes connected via a local socket:
+
+1. **wrapper** (`cc-face`) — spawns claude code in a virtual terminal ([node-pty](https://github.com/microsoft/node-PTY)) and broadcasts state updates over socket
+2. **renderer** (`cc-face -f`) — renders ASCII frames with smooth per-character transitions
+
+frames are stored as JPEG, converted into ASCII at launch, and dynamically scaled to fit the terminal.
 
 ### Options
 
@@ -39,26 +39,18 @@ The face automatically detects Claude's state:
 |---|---|
 | `--face <path>` | Load a custom face definition |
 | `-face, -f` | Run only the face renderer |
-| `--theme dark\|light\|auto` | Color theme (default: `auto`) |
-| `--no-face` | Plain passthrough, no face server |
 | `--debug` | Print diagnostics before launching |
 | `-h, --help` | Show help |
 | `-v, --version` | Show version |
 
-### Environment variables
+The face automatically detects Claude's state:
 
-| Variable | Description |
+| Expression | Trigger |
 |---|---|
-| `CLAUDE_PATH` | Override the path to the Claude binary |
-
-## How it works
-
-cc-face runs as two processes connected via a Unix domain socket:
-
-1. **Wrapper** (`cc-face`) — spawns Claude Code in a PTY, monitors the output stream for state changes (spinner characters, text output, etc.), and broadcasts state updates over IPC.
-2. **Renderer** (`cc-face -face`) — connects to the wrapper, receives state updates, and renders the appropriate animated ASCII frames with smooth per-character transitions.
-
-Each expression has 26-27 hand-drawn ASCII frames that loop with configurable timing. Transitions between expressions use a sigmoid-distributed per-character flip effect.
+| **Idle** | claude is not active |
+| **Listening** | You're typing a prompt |
+| **Thinking** | claude is reasoning |
+| **Typing** | claude is generating output |
 
 ## Custom faces
 
