@@ -121,6 +121,8 @@ export class FaceRenderer {
   private animGapMin = 0;
   private animGapMax = 0;
   private animTickMs = MIN_RENDER_INTERVAL_MS;
+  private animLoopStart = 0;
+  private animInIntro = false;
 
   // Render state
   private stdoutDraining = true;
@@ -257,17 +259,22 @@ export class FaceRenderer {
     this.stopTransition();
 
     this.currentState = state;
-    this.currentFrameIndex = 0;
 
     const expression = this.face.expressions[state] as Expression | undefined;
     if (!expression) return;
+
+    // Determine start frame: skip intro when entering thinking from non-idle/listening
+    const loopStart = expression.config.loopStart ?? 0;
+    const playIntro = (fromState === 'idle' || fromState === 'listening');
+    const startFrame = (loopStart > 0 && !playIntro) ? loopStart : 0;
+    this.currentFrameIndex = startFrame;
 
     // If we've already rendered and the state actually changed, transition.
     if (this.hasRenderedOnce && fromState !== state) {
       const fromExpr = this.face.expressions[fromState] as Expression | undefined;
       if (fromExpr) {
         const oldFrame = fromExpr.frames[fromFrameIdx] ?? fromExpr.frames[0];
-        const newFrame = expression.frames[0];
+        const newFrame = expression.frames[startFrame];
         this.beginTransition(oldFrame, newFrame, state);
         return;
       }
@@ -496,27 +503,39 @@ export class FaceRenderer {
   private startAnimation(expression: Expression): void {
     const config = expression.config;
     const frameCount = expression.frames.length;
-    const frameDuration = config.loopDuration / frameCount;
-
-    const forwardDuration = config.loopDuration;
-    const reverseDuration = config.reverse ? config.loopDuration : 0;
+    const loopStart = config.loopStart ?? 0;
+    const loopFrameCount = frameCount - loopStart;
+    const frameDuration = config.loopDuration / loopFrameCount;
 
     this.animFrameCount = frameCount;
     this.animFrameDuration = frameDuration;
-    this.animForwardDuration = forwardDuration;
+    this.animLoopStart = loopStart;
     this.animHasReverse = config.reverse;
     this.animGapMin = config.gapMin ?? config.gap;
     this.animGapMax = config.gapMax ?? config.gap;
     this.animTickMs = Math.max(Math.round(frameDuration), MIN_RENDER_INTERVAL_MS);
+
+    // If starting before loopStart, play intro (extended first forward phase)
+    this.animInIntro = (this.currentFrameIndex < loopStart);
+    this.animForwardDuration = this.animInIntro
+      ? frameDuration * frameCount
+      : config.loopDuration;
 
     this.startNewCycle();
     this.scheduleNextTick();
   }
 
   private startNewCycle(): void {
+    // After intro finishes, switch to loop-only forward duration
+    if (this.animInIntro) {
+      this.animInIntro = false;
+      this.animForwardDuration = this.animFrameDuration * (this.animFrameCount - this.animLoopStart);
+    }
     this.cycleStartTime = Date.now();
     const gap = this.animGapMin + Math.random() * (this.animGapMax - this.animGapMin);
-    const reverseDuration = this.animHasReverse ? this.animForwardDuration : 0;
+    // Reverse always covers loopStart↔end, independent of intro
+    const loopFrameCount = this.animFrameCount - this.animLoopStart;
+    const reverseDuration = this.animHasReverse ? (this.animFrameDuration * loopFrameCount) : 0;
     this.animCycleDuration = this.animForwardDuration + reverseDuration + gap;
   }
 
@@ -536,20 +555,34 @@ export class FaceRenderer {
 
     const cyclePos = Date.now() - this.cycleStartTime;
 
+    const loopFrameCount = this.animFrameCount - this.animLoopStart;
+    const reverseDuration = this.animHasReverse ? (this.animFrameDuration * loopFrameCount) : 0;
+
     let newFrame: number;
     if (cyclePos < this.animForwardDuration) {
-      newFrame = Math.min(
-        Math.floor(cyclePos / this.animFrameDuration),
-        this.animFrameCount - 1,
-      );
-    } else if (this.animHasReverse && cyclePos < this.animForwardDuration * 2) {
+      // Forward phase
+      if (this.animInIntro) {
+        // Intro: play from frame 0 through all frames
+        newFrame = Math.min(
+          Math.floor(cyclePos / this.animFrameDuration),
+          this.animFrameCount - 1,
+        );
+      } else {
+        // Loop: play from loopStart to end
+        newFrame = Math.min(
+          this.animLoopStart + Math.floor(cyclePos / this.animFrameDuration),
+          this.animFrameCount - 1,
+        );
+      }
+    } else if (this.animHasReverse && cyclePos < this.animForwardDuration + reverseDuration) {
+      // Reverse phase: always goes back to loopStart
       const revPos = cyclePos - this.animForwardDuration;
       newFrame = Math.max(
         this.animFrameCount - 1 - Math.floor(revPos / this.animFrameDuration),
-        0,
+        this.animLoopStart,
       );
     } else {
-      newFrame = 0;
+      newFrame = this.animLoopStart;
     }
 
     if (newFrame !== this.currentFrameIndex) {

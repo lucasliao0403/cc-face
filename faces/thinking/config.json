@@ -1,5 +1,6 @@
 {
   "loopDuration": 3083,
   "reverse": true,
-  "gap": 0
+  "gap": 0,
+  "loopStart": 5
 }
