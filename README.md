@@ -2,7 +2,7 @@
 
 monitors claude code and changes expression based on what claude is doing.
 
-![Demo](demo.gif)
+![Demo](https://raw.githubusercontent.com/lucasliao0403/cc-face/main/demo.gif)
 
 ## Install
 
