@@ -1,6 +1,6 @@
 {
   "name": "cc-face",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Animated ASCII face for Claude Code",
   "type": "module",
   "bin": {
