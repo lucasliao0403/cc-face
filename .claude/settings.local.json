@@ -8,7 +8,11 @@
       "Bash(git:*)",
       "Bash(grep -l:*)",
       "Bash(npm whoami:*)",
-      "Bash(wc -l src/*.ts bin/*.ts)"
+      "Bash(wc -l src/*.ts bin/*.ts)",
+      "WebSearch",
+      "WebFetch(domain:thelinuxcode.com)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:rekort.app)"
     ]
   }
 }
