@@ -8,7 +8,7 @@
   },
   "files": [
     "dist",
-    "faces/*/ascii/**",
+    "faces/*/fallback/**",
     "faces/*/config.json"
   ],
   "scripts": {
