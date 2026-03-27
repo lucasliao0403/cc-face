@@ -1,4 +1,4 @@
-# cc-face: turn claude code into an anime girl
+# **cc-face**: turn claude code into an anime girl
 
 an ascii anime girl who lives in your terminal and reacts to claude code.
 
