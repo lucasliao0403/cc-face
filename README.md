@@ -1,6 +1,6 @@
 # cc-face: turn claude code into an anime girl
 
-monitors claude code and changes expression based on what claude is doing.
+an ascii anime girl who lives in your terminal and reacts to claude code.
 
 ![Demo](https://raw.githubusercontent.com/lucasliao0403/cc-face/main/demo.gif)
 
