@@ -2,6 +2,8 @@
 
 monitors claude code and changes expression based on what claude is doing.
 
+![Demo](demo.gif)
+
 ## Install
 
 ```bash
