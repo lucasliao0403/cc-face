@@ -4,8 +4,8 @@
 
 export const config = {
   // ── Rendering ───────────────────────────────────────────────────
-  /** Minimum ms between normal animation frames (~6 fps). */
-  minRenderIntervalMs: 166,
+  /** Minimum ms between normal animation frames (~12 fps). */
+  minRenderIntervalMs: 83,
 
   // ── Transitions ─────────────────────────────────────────────────
   /** Total duration of the per-character flip transition (ms). */
