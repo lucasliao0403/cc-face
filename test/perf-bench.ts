@@ -15,7 +15,7 @@
 
 import { createWriteStream } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { loadDefaultFace } from '../src/loader.js';
+import { initGenerator, buildFace } from '../src/loader.js';
 import { getTheme } from '../src/theme.js';
 import { FaceRenderer } from '../src/face.js';
 import type { FaceState } from '../src/types.js';
@@ -103,7 +103,8 @@ async function runBenchmark(): Promise<void> {
   log(`  Frame size:   ~5KB`);
   log(`  Bucket size:  ${BUCKET_SIZE_S}s\n`);
 
-  const face = loadDefaultFace();
+  await initGenerator();
+  const face = buildFace(120, 40);
   const theme = getTheme('dark');
   const renderer = new FaceRenderer(face, theme);
 

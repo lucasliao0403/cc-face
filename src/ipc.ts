@@ -84,19 +84,14 @@ export class StateServer {
   }
 
   broadcast(state: FaceState): void {
-    const msg: IpcStateMessage = { state, ts: Date.now() };
-    const line = JSON.stringify(msg) + '\n';
-    for (const socket of this.clients) {
-      try {
-        socket.write(line);
-      } catch {
-        this.clients.delete(socket);
-      }
-    }
+    this.sendToAll({ state, ts: Date.now() });
   }
 
   broadcastShutdown(): void {
-    const msg: IpcStateMessage = { state: 'idle', ts: Date.now(), shutdown: true };
+    this.sendToAll({ state: 'idle', ts: Date.now(), shutdown: true });
+  }
+
+  private sendToAll(msg: IpcStateMessage): void {
     const line = JSON.stringify(msg) + '\n';
     for (const socket of this.clients) {
       try {
