@@ -9,6 +9,7 @@
   "files": [
     "dist",
     "faces/*/fallback/**",
+    "faces/*/img/**",
     "faces/*/config.json"
   ],
   "scripts": {
