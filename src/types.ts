@@ -20,6 +20,7 @@ export interface AnimationConfig {
   gap: number;            // ms pause between cycles (fixed, or min if gapMax set)
   gapMin?: number;        // optional: random gap minimum (overrides gap)
   gapMax?: number;        // optional: random gap maximum
+  loopStart?: number;     // frame index where the repeating loop begins (default: 0)
 }
 
 export interface Expression {
