@@ -1,7 +1,9 @@
-import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole, ThemeColors } from './types.js';
+import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole, ThemeColors, DisplayMode, GenieTarget, EyeDirection } from './types.js';
 import { colorForRole } from './theme.js';
 import { config } from './config.js';
 import { hasDecodedFrames, buildFace } from './loader.js';
+import { computeGenieFrame, computeReverseGenieFrame } from './genie.js';
+import { renderPeekSprite, computeEyeDirection, PEEK_SPRITE } from './peek.js';
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -102,6 +104,9 @@ const {
   transitionDurationMs: TRANSITION_DURATION_MS,
   transitionTickMs: TRANSITION_TICK_MS,
   sigmoidSteepness: SIGMOID_STEEPNESS,
+  genieDurationMs: GENIE_DURATION_MS,
+  genieTickMs: GENIE_TICK_MS,
+  peekMarginBottom: PEEK_MARGIN_BOTTOM,
 } = config;
 
 export class FaceRenderer {
@@ -148,6 +153,15 @@ export class FaceRenderer {
   private transitionOldRoles: (ColorRole | null)[][] = [];
   private transitionNewRoles: (ColorRole | null)[][] = [];
   private transitionNewState: FaceState = 'idle';
+
+  // Display mode — fullscreen idle vs sidebar peek with genie transition.
+  private displayMode: DisplayMode = 'fullscreen';
+  private genieActive = false;
+  private genieTimer: ReturnType<typeof setTimeout> | null = null;
+  private genieStartTime = 0;
+  private genieDirection: 'out' | 'in' = 'out'; // out = fullscreen→peek, in = peek→fullscreen
+  private genieSourceArt: string[] = [];         // art rows captured at genie start
+  private peekEyeDirection: EyeDirection = 'center';
 
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
@@ -249,14 +263,43 @@ export class FaceRenderer {
   // ── Public API ──────────────────────────────────────────────────
 
   setState(state: FaceState): void {
-    if (state === this.currentState && !this.transitioning && this.animationTimer !== null) return;
+    if (state === this.currentState && !this.transitioning && !this.genieActive && this.animationTimer !== null) return;
+
+    const fromState = this.transitioning ? this.transitionNewState : this.currentState;
+    const wasIdle = fromState === 'idle';
+    const goingIdle = state === 'idle';
+
+    // ── Genie transitions at idle ↔ active boundary ──────────────
+
+    // Idle → active: genie-out to peek mode
+    if (wasIdle && !goingIdle && this.displayMode === 'fullscreen' && this.hasRenderedOnce) {
+      this.currentState = state;
+      this.beginGenieOut();
+      return;
+    }
+
+    // Active → idle: genie-in from peek to fullscreen
+    if (!wasIdle && goingIdle && this.displayMode === 'peek') {
+      this.currentState = state;
+      this.beginGenieIn();
+      return;
+    }
+
+    // ── Already in peek mode and state changes between active states ──
+    if (this.displayMode === 'peek' && !goingIdle) {
+      this.currentState = state;
+      // Just stay in peek mode, no visual change needed
+      return;
+    }
+
+    // ── Normal fullscreen state transitions (between expressions) ──
 
     // Capture where we're transitioning *from* before clearing state.
-    const fromState = this.transitioning ? this.transitionNewState : this.currentState;
     const fromFrameIdx = this.transitioning ? 0 : this.currentFrameIndex;
 
     this.stopAnimation();
     this.stopTransition();
+    this.stopGenie();
 
     this.currentState = state;
 
@@ -289,10 +332,15 @@ export class FaceRenderer {
 
   invalidateCache(): void {
     this.stopTransition();
+    this.stopGenie();
     this.rebuildFrameCache();
     this.lastRenderedState = null;
     this.lastRenderedFrame = -1;
-    this.renderNow();
+    if (this.displayMode === 'peek') {
+      this.renderPeek();
+    } else {
+      this.renderNow();
+    }
   }
 
   showMessage(msg: string): void {
@@ -314,6 +362,7 @@ export class FaceRenderer {
   destroy(): void {
     this.stopAnimation();
     this.stopTransition();
+    this.stopGenie();
     // Leave alternate screen buffer and restore cursor
     process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
   }
@@ -496,6 +545,208 @@ export class FaceRenderer {
     }
 
     this.stdoutDraining = process.stdout.write(Buffer.from(lines.join('\r\n')));
+  }
+
+  // ── Genie effect ────────────────────────────────────────────────
+
+  private getGenieTarget(): GenieTarget {
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+    return {
+      col: cols - Math.floor(PEEK_SPRITE.width / 2),
+      row: rows - PEEK_MARGIN_BOTTOM,
+    };
+  }
+
+  private getArtOffsets(): { x: number; y: number } {
+    const cols = this.cachedCols;
+    const rows = this.cachedRows;
+    return {
+      x: Math.max(0, Math.floor((cols - this.face.width) / 2)),
+      y: Math.max(0, Math.floor((rows - this.face.height - 1) / 2)),
+    };
+  }
+
+  /** Capture the current frame's art rows for the genie source. */
+  private captureCurrentArt(): string[] {
+    const expr = this.face.expressions[this.currentState] as Expression | undefined;
+    if (!expr) return [];
+    const frame = expr.frames[this.currentFrameIndex];
+    return frame ? [...frame.art] : [];
+  }
+
+  /** Start genie-out: fullscreen → convergence point → peek. */
+  beginGenieOut(): void {
+    if (this.genieActive) return;
+    this.stopAnimation();
+    this.stopTransition();
+
+    this.genieSourceArt = this.captureCurrentArt();
+    if (this.genieSourceArt.length === 0) {
+      // Nothing to animate — hard-cut to peek
+      this.displayMode = 'peek';
+      this.renderPeek();
+      return;
+    }
+
+    this.genieDirection = 'out';
+    this.genieStartTime = Date.now();
+    this.genieActive = true;
+
+    this.renderGenieFrame();
+    this.scheduleGenieTick();
+  }
+
+  /** Start genie-in: peek → convergence point → fullscreen. */
+  beginGenieIn(): void {
+    if (this.genieActive) return;
+    this.stopAnimation();
+    this.stopTransition();
+
+    // Capture the idle frame as the target art for the reverse genie
+    const idleExpr = this.face.expressions['idle'] as Expression | undefined;
+    if (!idleExpr || idleExpr.frames.length === 0) {
+      this.displayMode = 'fullscreen';
+      this.renderNow();
+      return;
+    }
+    this.genieSourceArt = [...idleExpr.frames[0].art];
+
+    this.genieDirection = 'in';
+    this.genieStartTime = Date.now();
+    this.genieActive = true;
+
+    this.renderGenieFrame();
+    this.scheduleGenieTick();
+  }
+
+  private scheduleGenieTick(): void {
+    this.genieTimer = setTimeout(() => this.genieTick(), GENIE_TICK_MS);
+  }
+
+  private genieTick(): void {
+    this.genieTimer = null;
+    if (!this.genieActive) return;
+
+    if (Date.now() - this.genieStartTime >= GENIE_DURATION_MS) {
+      this.finishGenie();
+      return;
+    }
+
+    this.renderGenieFrame();
+    this.scheduleGenieTick();
+  }
+
+  private finishGenie(): void {
+    this.genieActive = false;
+    this.genieSourceArt = [];
+
+    if (this.genieDirection === 'out') {
+      // Genie-out complete → switch to peek mode
+      this.displayMode = 'peek';
+      this.renderPeek();
+    } else {
+      // Genie-in complete → switch to fullscreen
+      this.displayMode = 'fullscreen';
+      this.currentState = 'idle';
+      this.currentFrameIndex = 0;
+      this.lastRenderedState = null;
+      this.lastRenderedFrame = -1;
+      this.renderNow();
+      const expr = this.face.expressions['idle'] as Expression | undefined;
+      if (expr && expr.frames.length > 1) {
+        this.startAnimation(expr);
+      }
+    }
+  }
+
+  private stopGenie(): void {
+    this.genieActive = false;
+    if (this.genieTimer !== null) {
+      clearTimeout(this.genieTimer);
+      this.genieTimer = null;
+    }
+    this.genieSourceArt = [];
+  }
+
+  private renderGenieFrame(): void {
+    if (!this.stdoutDraining) return;
+
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+    if (cols !== this.cachedCols || rows !== this.cachedRows) {
+      // Resize mid-genie — snap to final state
+      this.finishGenie();
+      return;
+    }
+
+    const elapsed = Date.now() - this.genieStartTime;
+    const t = Math.min(elapsed / GENIE_DURATION_MS, 1);
+
+    const target = this.getGenieTarget();
+    const offsets = this.getArtOffsets();
+
+    const computeFn = this.genieDirection === 'out' ? computeGenieFrame : computeReverseGenieFrame;
+    const { buffer } = computeFn(
+      this.genieSourceArt,
+      t,
+      target,
+      offsets.x,
+      offsets.y,
+      cols,
+      rows,
+    );
+
+    // Render the buffer
+    const lines: string[] = [HIDE_CURSOR + CURSOR_HOME];
+    for (let r = 0; r < buffer.length; r++) {
+      lines.push(buffer[r]);
+    }
+    this.stdoutDraining = process.stdout.write(Buffer.from(lines.join('\r\n')));
+  }
+
+  // ── Peek rendering ─────────────────────────────────────────────
+
+  /** Update the eye tracking direction. */
+  setEyeDirection(yRatio: number): void {
+    this.peekEyeDirection = computeEyeDirection(yRatio);
+    if (this.displayMode === 'peek' && !this.genieActive) {
+      this.renderPeek();
+    }
+  }
+
+  /** Render the peek sprite in the bottom-right corner of the screen. */
+  private renderPeek(): void {
+    if (!this.stdoutDraining) return;
+
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+
+    const art = renderPeekSprite(this.peekEyeDirection);
+    const emptyLine = ' '.repeat(cols);
+    const lines: string[] = [HIDE_CURSOR + CURSOR_HOME];
+
+    // Vertically position the peek sprite near the bottom
+    const peekStartRow = Math.max(0, rows - PEEK_MARGIN_BOTTOM - art.length);
+
+    for (let r = 0; r < rows - 1; r++) {
+      const artIdx = r - peekStartRow;
+      if (artIdx >= 0 && artIdx < art.length) {
+        // Right-align the peek art
+        const artLine = art[artIdx];
+        const padLen = Math.max(0, cols - artLine.length);
+        lines.push(' '.repeat(padLen) + artLine);
+      } else {
+        lines.push(emptyLine);
+      }
+    }
+
+    this.stdoutDraining = process.stdout.write(Buffer.from(lines.join('\r\n')));
+  }
+
+  /** Get the current display mode. */
+  getDisplayMode(): DisplayMode {
+    return this.displayMode;
   }
 
   // ── Animation ───────────────────────────────────────────────────

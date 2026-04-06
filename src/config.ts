@@ -29,6 +29,22 @@ export const config = {
   /** Inactivity timeout before leaving 'listening' state. */
   listeningTimeoutMs: 1000,
 
+  // ── Genie effect transition ──────────────────────────────────────
+  /** Total duration of the genie minimize/restore animation (ms). */
+  genieDurationMs: 75,
+  /** Render interval during genie transition (~60 fps). */
+  genieTickMs: 16,
+  /** How much bottom rows lead the animation (0–1). */
+  genieRowLeadFactor: 0.4,
+  /** Progress threshold (0–1) at which density fade begins. */
+  genieFadeThreshold: 0.7,
+
+  // ── Peek sidebar ───────────────────────────────────────────────
+  /** Character width of the peek sprite column. */
+  peekWidth: 15,
+  /** Rows above the bottom edge for the genie convergence point. */
+  peekMarginBottom: 3,
+
   // ── IPC ─────────────────────────────────────────────────────────
   /** Delay before retrying a failed IPC connection (ms). */
   ipcRetryMs: 1000,

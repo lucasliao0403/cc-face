@@ -37,6 +37,32 @@ export interface FaceDefinition {
   // Required keys: idle, typing, thinking, listening
 }
 
+// ── Display Mode ─────────────────────────────────────────────────────
+
+/** Whether the face is shown fullscreen or as a sidebar peek. */
+export type DisplayMode = 'fullscreen' | 'peek';
+
+/** A convergence point for the genie effect (terminal coordinates). */
+export interface GenieTarget {
+  col: number;   // column position of convergence point
+  row: number;   // row position of convergence point
+}
+
+/** Peek sprite definition — small art peeking from the screen edge. */
+export interface PeekSprite {
+  /** Art rows with {E} placeholders for eye positions. */
+  art: string[];
+  width: number;
+  height: number;
+  /** Row indices within the art where {E} placeholders appear. */
+  eyeRows: number[];
+  /** Eye characters for each vertical gaze direction. */
+  eyeChars: Record<EyeDirection, string>;
+}
+
+/** Vertical gaze directions for peek eye tracking. */
+export type EyeDirection = 'up' | 'upper' | 'center' | 'lower' | 'down';
+
 // ── State Types ──────────────────────────────────────────────────────
 
 export type FaceState = 'idle' | 'typing' | 'thinking' | 'listening';
