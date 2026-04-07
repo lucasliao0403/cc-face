@@ -4,7 +4,6 @@ import { StateMachine } from './state.js';
 import { FaceRenderer } from './face.js';
 import { getTheme } from './theme.js';
 import { initGenerator, buildFace } from './loader.js';
-import { StateServer, StateClient, getSocketPath, writeDiscovery, readDiscovery, clearDiscovery } from './ipc.js';
 
 // ── Required expression keys ────────────────────────────────────────
 
@@ -29,7 +28,6 @@ function validateFace(face: FaceDefinition): void {
     throw new Error('Face definition must have an "expressions" object.');
   }
 
-  // Check all required expression keys are present
   for (const key of REQUIRED_EXPRESSIONS) {
     if (!(key in face.expressions)) {
       throw new Error(
@@ -46,7 +44,6 @@ function validateFace(face: FaceDefinition): void {
       );
     }
 
-    // Validate animation config
     const config = expr.config;
     if (!config || typeof config !== 'object') {
       throw new Error(
@@ -69,10 +66,8 @@ function validateFace(face: FaceDefinition): void {
       );
     }
 
-    // Validate each frame
     for (let i = 0; i < expr.frames.length; i++) {
       const frame = expr.frames[i];
-
       if (!frame.art || !Array.isArray(frame.art)) {
         throw new Error(
           `Expression "${key}", frame ${i}: must have an "art" array of strings.`,
@@ -82,109 +77,106 @@ function validateFace(face: FaceDefinition): void {
   }
 }
 
-// ── Load face definition ────────────────────────────────────────────
-
-async function loadFace(facePath?: string): Promise<FaceDefinition> {
-  if (facePath) {
-    try {
-      const imported = await import(facePath);
-      const face = imported.default ?? imported.face ?? imported;
-      validateFace(face);
-      return face;
-    } catch (err) {
-      if (err instanceof Error) {
-        throw new Error(`Failed to load face from "${facePath}": ${err.message}`);
-      }
-      throw err;
-    }
-  }
-  const cols = process.stdout.columns ?? 80;
-  const rows = process.stdout.rows ?? 24;
-  return buildFace(cols, rows);
-}
-
 // ── Main entry point ────────────────────────────────────────────────
 
 export async function run(options: CliOptions): Promise<void> {
   await initGenerator();
 
-  // ── Face-only mode ──────────────────────────────────────────────
-  if (options.displayOnly) {
-    return runFaceOnly(options);
-  }
-
-  // ── Load face ───────────────────────────────────────────────────
-  const face = await loadFace(options.facePath);
-
-  // ── --no-face mode (plain passthrough) ──────────────────────────
-  if (options.noFace) {
-    const cols = process.stdout.columns ?? 80;
-    const rows = process.stdout.rows ?? 24;
-    const pty = spawnClaude(cols, rows, []);
-
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.on('data', (data) => pty.write(data.toString()));
-    pty.onData((data) => process.stdout.write(data));
-
-    pty.onExit(({ exitCode }) => {
-      process.stdin.setRawMode(false);
-      process.exit(exitCode);
-    });
-
-    return;
-  }
-
-  // ── Wrapper mode (default) ──────────────────────────────────────
-
-  // Start IPC server
-  const socketPath = getSocketPath();
-  const server = new StateServer(socketPath);
-  writeDiscovery(socketPath);
-  process.stderr.write(
-    `Face server listening. In another terminal run: cc-face -display\n`,
-  );
-
-  // Spawn Claude PTY at full terminal size
   const cols = process.stdout.columns ?? 80;
   const rows = process.stdout.rows ?? 24;
+  const face = buildFace(cols, rows);
+  validateFace(face);
+
+  const theme = getTheme(options.theme);
+  const renderer = new FaceRenderer(face, theme);
+
+  // Spawn Claude PTY
   const pty = spawnClaude(cols, rows, []);
 
-  // State machine — broadcast state changes over IPC
+  // ── Face visibility state ──────────────────────────────────────
+  //
+  // The face renders on the alt screen buffer while Claude is idle.
+  // When Claude becomes active (or the user types), we leave alt screen
+  // to reveal Claude's normal output. Any PTY data arriving while the
+  // face is showing gets buffered and replayed on return.
+
+  let faceShowing = false;
+  let bufferedPtyData = '';
+
+  function showFace(): void {
+    if (faceShowing) return;
+    faceShowing = true;
+    renderer.show();
+  }
+
+  function hideFace(): void {
+    if (!faceShowing) return;
+    faceShowing = false;
+    renderer.hide();
+    // Replay any PTY output that arrived while the face was up
+    if (bufferedPtyData) {
+      process.stdout.write(bufferedPtyData);
+      bufferedPtyData = '';
+    }
+  }
+
+  // ── State machine ──────────────────────────────────────────────
+
   const stateMachine = new StateMachine((event) => {
-    server.broadcast(event.next);
+    if (event.next === 'idle') {
+      renderer.setState('idle');
+      showFace();
+    } else {
+      hideFace();
+      renderer.setState(event.next);
+    }
   });
 
-  // Wire PTY data → stdout + state machine
+  // ── PTY data → stdout + state machine ──────────────────────────
+
   pty.onData((data) => {
-    process.stdout.write(data);
     stateMachine.feed(data);
+    if (faceShowing) {
+      bufferedPtyData += data;
+    } else {
+      process.stdout.write(data);
+    }
   });
 
-  // Wire stdin → PTY + notify state machine of human input
+  // ── stdin → PTY ────────────────────────────────────────────────
+
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.on('data', (data) => {
+    hideFace();
     stateMachine.notifyHumanInput();
     pty.write(data.toString());
   });
 
-  // Handle SIGWINCH (terminal resize)
+  // ── Terminal resize ────────────────────────────────────────────
+
   process.on('SIGWINCH', () => {
     const newCols = process.stdout.columns ?? 80;
     const newRows = process.stdout.rows ?? 24;
     pty.resize(newCols, newRows);
+    if (faceShowing) {
+      renderer.invalidateCache();
+    }
   });
 
-  // Cleanup (guarded against double invocation from concurrent signals)
+  // ── Start with face visible ────────────────────────────────────
+
+  renderer.setState('idle');
+  showFace();
+
+  // ── Cleanup ────────────────────────────────────────────────────
+
   let cleaned = false;
   const cleanup = (): void => {
     if (cleaned) return;
     cleaned = true;
     stateMachine.destroy();
-    server.broadcastShutdown();
-    clearDiscovery(socketPath);
-    server.close();
+    renderer.destroy();
     try {
       process.stdin.setRawMode(false);
     } catch {
@@ -196,61 +188,6 @@ export async function run(options: CliOptions): Promise<void> {
     cleanup();
     process.exit(exitCode);
   });
-
-  process.on('SIGINT', () => {
-    cleanup();
-    process.exit(0);
-  });
-
-  process.on('SIGTERM', () => {
-    cleanup();
-    process.exit(0);
-  });
-}
-
-// ── Face-only mode ──────────────────────────────────────────────────
-
-async function runFaceOnly(options: CliOptions): Promise<void> {
-  const face = await loadFace(options.facePath);
-  const theme = getTheme(options.theme);
-  const renderer = new FaceRenderer(face, theme);
-  // If --sock given, use it directly. Otherwise, discover via the active file.
-  const socketPathOrResolver: string | (() => string | null) = options.socketPath
-    ? options.socketPath
-    : () => readDiscovery();
-
-  renderer.showMessage('Waiting for cc-face...');
-
-  // Connect to wrapper's IPC server
-  const client = new StateClient(socketPathOrResolver, (state) => {
-    renderer.setState(state as FaceState);
-  }, {
-    onDisconnect() {
-      renderer.showMessage('Disconnected. Waiting for cc-face...');
-    },
-    onConnect() {
-      renderer.setState('idle');
-    },
-    onShutdown() {
-      renderer.destroy();
-      client.close();
-      process.exit(0);
-    },
-  });
-
-  // Handle resize — invalidate pre-rendered frame cache
-  process.on('SIGWINCH', () => {
-    renderer.invalidateCache();
-  });
-
-  // Cleanup (guarded against double invocation from concurrent signals)
-  let cleaned = false;
-  const cleanup = (): void => {
-    if (cleaned) return;
-    cleaned = true;
-    renderer.destroy();
-    client.close();
-  };
 
   process.on('SIGINT', () => {
     cleanup();

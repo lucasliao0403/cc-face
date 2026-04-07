@@ -98,12 +98,7 @@ export interface IpcStateMessage {
 // ── CLI Types ────────────────────────────────────────────────────────
 
 export interface CliOptions {
-  facePath?: string;
-  socketPath?: string;
   theme: ThemeMode;
-  noFace: boolean;
-  displayOnly: boolean;
-  debug: boolean;
   help: boolean;
   version: boolean;
 }
