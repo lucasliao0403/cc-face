@@ -255,6 +255,13 @@ export class FaceRenderer {
   // ── Public API ──────────────────────────────────────────────────
 
   setState(state: FaceState): void {
+    // When not visible, just track the state silently — no rendering, no animations.
+    if (!this.visible) {
+      this.currentState = state;
+      this.currentFrameIndex = 0;
+      return;
+    }
+
     if (state === this.currentState && !this.transitioning && this.animationTimer !== null) return;
 
     // Capture where we're transitioning *from* before clearing state.
@@ -511,7 +518,7 @@ export class FaceRenderer {
   }
 
   private renderTransitionFrame(): void {
-    if (!this.stdoutDraining) return;
+    if (!this.visible || !this.stdoutDraining) return;
 
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
@@ -698,7 +705,7 @@ export class FaceRenderer {
   // ── Rendering ───────────────────────────────────────────────────
 
   private renderNow(): void {
-    if (!this.stdoutDraining) return;
+    if (!this.visible || !this.stdoutDraining) return;
 
     const cols = process.stdout.columns ?? 80;
     const rows = process.stdout.rows ?? 24;
