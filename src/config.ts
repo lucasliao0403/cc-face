@@ -39,11 +39,11 @@ export const config = {
   /** Progress threshold (0–1) at which density fade begins. */
   genieFadeThreshold: 0.7,
 
-  // ── Peek sidebar ───────────────────────────────────────────────
-  /** Character width of the peek sprite column. */
-  peekWidth: 15,
-  /** Rows above the bottom edge for the genie convergence point. */
-  peekMarginBottom: 3,
+  // ── Face visibility hysteresis ─────────────────────────────────
+  /** Sustained idle duration before face appears (ms). */
+  faceShowDelayMs: 2000,
+  /** Cooldown after hiding before face can show again (ms). */
+  faceCooldownMs: 1500,
 
   // ── IPC ─────────────────────────────────────────────────────────
   /** Delay before retrying a failed IPC connection (ms). */

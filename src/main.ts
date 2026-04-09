@@ -4,6 +4,7 @@ import { StateMachine } from './state.js';
 import { FaceRenderer } from './face.js';
 import { getTheme } from './theme.js';
 import { initGenerator, buildFace } from './loader.js';
+import { config } from './config.js';
 
 // ── Required expression keys ────────────────────────────────────────
 
@@ -44,23 +45,23 @@ function validateFace(face: FaceDefinition): void {
       );
     }
 
-    const config = expr.config;
-    if (!config || typeof config !== 'object') {
+    const exprConfig = expr.config;
+    if (!exprConfig || typeof exprConfig !== 'object') {
       throw new Error(
         `Expression "${key}" must have a "config" object.`,
       );
     }
-    if (typeof config.loopDuration !== 'number' || config.loopDuration <= 0) {
+    if (typeof exprConfig.loopDuration !== 'number' || exprConfig.loopDuration <= 0) {
       throw new Error(
         `Expression "${key}": config.loopDuration must be a positive number.`,
       );
     }
-    if (typeof config.gap !== 'number' || config.gap < 0) {
+    if (typeof exprConfig.gap !== 'number' || exprConfig.gap < 0) {
       throw new Error(
         `Expression "${key}": config.gap must be a non-negative number.`,
       );
     }
-    if (typeof config.reverse !== 'boolean') {
+    if (typeof exprConfig.reverse !== 'boolean') {
       throw new Error(
         `Expression "${key}": config.reverse must be a boolean.`,
       );
@@ -93,31 +94,67 @@ export async function run(options: CliOptions): Promise<void> {
   // Spawn Claude PTY
   const pty = spawnClaude(cols, rows, []);
 
-  // ── Face visibility state ──────────────────────────────────────
+  // ── Face visibility with hysteresis ────────────────────────────
   //
-  // The face renders on the alt screen buffer while Claude is idle.
-  // When Claude becomes active (or the user types), we leave alt screen
-  // to reveal Claude's normal output. Any PTY data arriving while the
-  // face is showing gets buffered and replayed on return.
+  // The face renders on the alt screen buffer during sustained idle.
+  // To prevent flickering from rapid state bouncing:
+  //   - Face only SHOWS after faceShowDelayMs (2s) of sustained idle
+  //   - Face HIDES instantly on any activity or user input
+  //   - After hiding, faceCooldownMs (1.5s) must pass before re-showing
+  //
+  // PTY data arriving while the face is up gets buffered and replayed
+  // after the genie-out animation completes and alt screen is off.
 
   let faceShowing = false;
+  let faceHiding = false;  // true during genie-out animation
   let bufferedPtyData = '';
+  let faceShowTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastHideTime = 0;
 
-  function showFace(): void {
-    if (faceShowing) return;
-    faceShowing = true;
-    renderer.show();
+  function scheduleShowFace(): void {
+    // Don't schedule if already showing, already scheduled, or mid-hide
+    if (faceShowing || faceShowTimer !== null || faceHiding) return;
+
+    // Respect cooldown after last hide
+    const elapsed = Date.now() - lastHideTime;
+    if (elapsed < config.faceCooldownMs) {
+      // Re-check after cooldown expires
+      faceShowTimer = setTimeout(() => {
+        faceShowTimer = null;
+        scheduleShowFace();
+      }, config.faceCooldownMs - elapsed);
+      return;
+    }
+
+    faceShowTimer = setTimeout(() => {
+      faceShowTimer = null;
+      if (faceShowing || faceHiding) return;
+      faceShowing = true;
+      renderer.show();
+    }, config.faceShowDelayMs);
+  }
+
+  function cancelShowFace(): void {
+    if (faceShowTimer !== null) {
+      clearTimeout(faceShowTimer);
+      faceShowTimer = null;
+    }
   }
 
   function hideFace(): void {
-    if (!faceShowing) return;
-    faceShowing = false;
-    renderer.hide();
-    // Replay any PTY output that arrived while the face was up
-    if (bufferedPtyData) {
-      process.stdout.write(bufferedPtyData);
-      bufferedPtyData = '';
-    }
+    cancelShowFace();
+    if (!faceShowing || faceHiding) return;
+    faceHiding = true;
+    lastHideTime = Date.now();
+    // Keep faceShowing=true during genie-out so PTY data stays buffered
+    renderer.hide(() => {
+      faceShowing = false;
+      faceHiding = false;
+      if (bufferedPtyData) {
+        process.stdout.write(bufferedPtyData);
+        bufferedPtyData = '';
+      }
+    });
   }
 
   // ── State machine ──────────────────────────────────────────────
@@ -125,7 +162,7 @@ export async function run(options: CliOptions): Promise<void> {
   const stateMachine = new StateMachine((event) => {
     if (event.next === 'idle') {
       renderer.setState('idle');
-      showFace();
+      scheduleShowFace();
     } else {
       hideFace();
       renderer.setState(event.next);
@@ -148,7 +185,8 @@ export async function run(options: CliOptions): Promise<void> {
   process.stdin.setRawMode(true);
   process.stdin.resume();
   process.stdin.on('data', (data) => {
-    hideFace();
+    cancelShowFace();
+    if (faceShowing) hideFace();
     stateMachine.notifyHumanInput();
     pty.write(data.toString());
   });
@@ -164,17 +202,13 @@ export async function run(options: CliOptions): Promise<void> {
     }
   });
 
-  // ── Start with face visible ────────────────────────────────────
-
-  renderer.setState('idle');
-  showFace();
-
   // ── Cleanup ────────────────────────────────────────────────────
 
   let cleaned = false;
   const cleanup = (): void => {
     if (cleaned) return;
     cleaned = true;
+    cancelShowFace();
     stateMachine.destroy();
     renderer.destroy();
     try {

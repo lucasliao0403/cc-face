@@ -1,7 +1,8 @@
-import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole, ThemeColors } from './types.js';
+import { FaceDefinition, FaceState, Frame, ColorSpan, Expression, AnimationConfig, ColorRole, ThemeColors, GenieTarget } from './types.js';
 import { colorForRole } from './theme.js';
 import { config } from './config.js';
 import { hasDecodedFrames, buildFace } from './loader.js';
+import { computeGenieFrame, computeReverseGenieFrame } from './genie.js';
 
 // ── Helper ──────────────────────────────────────────────────────────
 
@@ -152,6 +153,10 @@ export class FaceRenderer {
   // Whether the face is currently visible (alt screen active).
   private visible = false;
 
+  // Genie animation state.
+  private genieTimer: ReturnType<typeof setTimeout> | null = null;
+  private genieInProgress = false;
+
   constructor(face: FaceDefinition, theme: ThemeColors) {
     this.face = face;
     this.theme = theme;
@@ -290,53 +295,53 @@ export class FaceRenderer {
 
   invalidateCache(): void {
     this.stopTransition();
+    this.stopGenie();
     this.rebuildFrameCache();
     this.lastRenderedState = null;
     this.lastRenderedFrame = -1;
-    if (this.visible) {
+    if (this.visible && !this.genieInProgress) {
       this.renderNow();
     }
   }
 
-  showMessage(msg: string): void {
-    // Stop any running animation/transition so they don't overwrite the message
-    this.stopAnimation();
-    this.stopTransition();
-
-    const cols = process.stdout.columns ?? 80;
-    const rows = process.stdout.rows ?? 24;
-    const hOffset = Math.max(0, Math.floor((cols - msg.length) / 2));
-    const vOffset = Math.max(0, Math.floor(rows / 2));
-
-    let out = HIDE_CURSOR + CLEAR_SCREEN;
-    out += `\x1b[${vOffset};1H`;
-    out += ' '.repeat(hOffset) + DIM_ON + msg + DIM_OFF;
-    process.stdout.write(out);
-  }
-
-  /** Enter alt screen and render the face. */
+  /** Enter alt screen and render the face with genie-in animation. */
   show(): void {
     if (this.visible) return;
     this.visible = true;
-    process.stdout.write(ALT_SCREEN_ON + HIDE_CURSOR);
+    process.stdout.write(ALT_SCREEN_ON + HIDE_CURSOR + CLEAR_SCREEN);
     this.rebuildFrameCache();
     this.lastRenderedState = null;
     this.lastRenderedFrame = -1;
     this.hasRenderedOnce = false;
-    this.renderNow();
-    const expr = this.face.expressions[this.currentState] as Expression | undefined;
-    if (expr && expr.frames.length > 1) {
-      this.startAnimation(expr);
-    }
+
+    this.playGenie('in', () => {
+      this.renderNow();
+      this.hasRenderedOnce = true;
+      const expr = this.face.expressions[this.currentState] as Expression | undefined;
+      if (expr && expr.frames.length > 1) {
+        this.startAnimation(expr);
+      }
+    });
   }
 
-  /** Leave alt screen — restores the normal screen buffer (Claude's output). */
-  hide(): void {
-    if (!this.visible) return;
+  /**
+   * Play genie-out animation, then leave alt screen.
+   * PTY data should stay buffered until onComplete fires.
+   */
+  hide(onComplete?: () => void): void {
+    if (!this.visible) {
+      onComplete?.();
+      return;
+    }
+    this.stopGenie();
     this.stopAnimation();
     this.stopTransition();
-    this.visible = false;
-    process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
+
+    this.playGenie('out', () => {
+      this.visible = false;
+      process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
+      onComplete?.();
+    });
   }
 
   /** Whether the face is currently visible on alt screen. */
@@ -347,10 +352,65 @@ export class FaceRenderer {
   destroy(): void {
     this.stopAnimation();
     this.stopTransition();
+    this.stopGenie();
     if (this.visible) {
-      process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
       this.visible = false;
+      process.stdout.write(ALT_SCREEN_OFF + SHOW_CURSOR);
     }
+  }
+
+  // ── Genie animation ────────────────────────────────────────────
+
+  private playGenie(direction: 'in' | 'out', onComplete: () => void): void {
+    const cols = process.stdout.columns ?? 80;
+    const rows = process.stdout.rows ?? 24;
+
+    // Get face art for the genie source
+    const expr = this.face.expressions[this.currentState] as Expression | undefined;
+    const frame = expr?.frames[this.currentFrameIndex] ?? expr?.frames[0];
+    if (!frame) {
+      onComplete();
+      return;
+    }
+
+    const sourceArt = frame.art;
+    const artOffsetX = Math.max(0, Math.floor((cols - this.face.width) / 2));
+    const artOffsetY = Math.max(0, Math.floor((rows - this.face.height - 1) / 2));
+    const target: GenieTarget = { col: cols - 1, row: rows - 1 };
+
+    const { genieDurationMs, genieTickMs } = config;
+    const startTime = Date.now();
+    this.genieInProgress = true;
+
+    const tick = (): void => {
+      const elapsed = Date.now() - startTime;
+      const t = Math.min(elapsed / genieDurationMs, 1);
+
+      const computeFn = direction === 'out' ? computeGenieFrame : computeReverseGenieFrame;
+      const { buffer } = computeFn(sourceArt, t, target, artOffsetX, artOffsetY, cols, rows);
+
+      const lines = [HIDE_CURSOR + CURSOR_HOME, ...buffer];
+      process.stdout.write(Buffer.from(lines.join('\r\n')));
+
+      if (t >= 1) {
+        this.genieTimer = null;
+        this.genieInProgress = false;
+        onComplete();
+        return;
+      }
+
+      this.genieTimer = setTimeout(tick, genieTickMs);
+    };
+
+    tick();
+  }
+
+  private stopGenie(): void {
+    if (this.genieTimer !== null) {
+      clearTimeout(this.genieTimer);
+      this.genieTimer = null;
+    }
+    this.genieInProgress = false;
   }
 
   // ── Transition ─────────────────────────────────────────────────
